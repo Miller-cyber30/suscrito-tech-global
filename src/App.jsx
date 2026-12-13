@@ -36,22 +36,73 @@ class ErrorBoundary extends Component {
   }
 
   static getDerivedStateFromError(error) {
-    return { error }
+    return { error: error || new Error('Error desconocido') }
   }
 
   render() {
     if (this.state.error) {
+      const detalle =
+        this.state.error?.message ||
+        this.state.error?.stack ||
+        String(this.state.error)
+
       return (
-        <div style={{ minHeight: '100vh', background: '#070a12', color: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, fontFamily: 'sans-serif' }}>
-          <div style={{ maxWidth: 520, background: '#0f1523', border: '1px solid #ef4444', borderRadius: 16, padding: 24 }}>
-            <h2 style={{ color: '#f87171', marginBottom: 10 }}>Error de renderizado en la aplicación</h2>
-            <p style={{ fontSize: 12, color: '#cbd5e1', marginBottom: 16, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-  {this.state.error?.message || String(this.state.error) || 'Error inesperado'}
-</p>
-            </p>
+        <div
+          style={{
+            minHeight: '100vh',
+            background: '#070a12',
+            color: '#f8fafc',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 24,
+            fontFamily: 'sans-serif'
+          }}
+        >
+          <div
+            style={{
+              maxWidth: 560,
+              width: '100%',
+              background: '#0f1523',
+              border: '1px solid #ef4444',
+              borderRadius: 16,
+              padding: 24
+            }}
+          >
+            <h2 style={{ color: '#f87171', marginBottom: 10 }}>
+              Error de renderizado en la aplicación
+            </h2>
+            <pre
+              style={{
+                fontSize: 12,
+                color: '#cbd5e1',
+                marginBottom: 16,
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                background: '#070a12',
+                padding: 12,
+                borderRadius: 10,
+                border: '1px solid #1e293b'
+              }}
+            >
+              {detalle}
+            </pre>
             <button
-              onClick={() => { this.setState({ error: null }); window.location.reload() }}
-              style={{ background: '#7c3aed', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 16px', cursor: 'pointer', fontWeight: 700 }}>
+              type="button"
+              onClick={() => {
+                this.setState({ error: null })
+                window.location.reload()
+              }}
+              style={{
+                background: '#7c3aed',
+                color: '#fff',
+                border: 'none',
+                borderRadius: 8,
+                padding: '10px 16px',
+                cursor: 'pointer',
+                fontWeight: 700
+              }}
+            >
               Recargar página
             </button>
           </div>
@@ -83,21 +134,26 @@ export default function App() {
       } catch (_) {}
     }
 
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
-      if (!activo) return
-      if (session?.user) {
-        setUsuario(session.user)
-        await cargarPerfil(session.user.id)
-      } else {
-        setUsuario(null)
-        setPerfil(null)
-      }
-      if (activo) setCargandoAuth(false)
-    }).catch(() => {
-      if (activo) setCargandoAuth(false)
-    })
+    supabase.auth
+      .getSession()
+      .then(async ({ data: { session } }) => {
+        if (!activo) return
+        if (session?.user) {
+          setUsuario(session.user)
+          await cargarPerfil(session.user.id)
+        } else {
+          setUsuario(null)
+          setPerfil(null)
+        }
+        if (activo) setCargandoAuth(false)
+      })
+      .catch(() => {
+        if (activo) setCargandoAuth(false)
+      })
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
+    const {
+      data: { subscription }
+    } = supabase.auth.onAuthStateChange(async (_event, session) => {
       if (!activo) return
       if (session?.user) {
         setUsuario(session.user)
@@ -136,11 +192,14 @@ export default function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/mi-cuenta" element={<MiCuenta />} />
 
-          <Route path="/admin" element={
-            <RutaProtegida rolRequerido="admin">
-              <AdminLayout />
-            </RutaProtegida>
-          }>
+          <Route
+            path="/admin"
+            element={
+              <RutaProtegida rolRequerido="admin">
+                <AdminLayout />
+              </RutaProtegida>
+            }
+          >
             <Route index element={<AdminDashboard />} />
             <Route path="productos" element={<AdminProductos />} />
             <Route path="categorias" element={<AdminCategorias />} />
@@ -157,11 +216,14 @@ export default function App() {
             <Route path="usuarios" element={<AdminUsuarios />} />
           </Route>
 
-          <Route path="/vendedor" element={
-            <RutaProtegida rolRequerido="vendedor">
-              <VendedorLayout />
-            </RutaProtegida>
-          }>
+          <Route
+            path="/vendedor"
+            element={
+              <RutaProtegida rolRequerido="vendedor">
+                <VendedorLayout />
+              </RutaProtegida>
+            }
+          >
             <Route index element={<VendedorVenta />} />
           </Route>
 
