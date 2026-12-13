@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
 export const useTienda = create((set, get) => ({
-  tiendaActual: 'miller', // Exclusivo SuscriTech Global
+  tiendaActual: 'miller',
   modoOscuro: true,
   cambiarTienda: () => {},
   toggleModoOscuro: () => set({ modoOscuro: !get().modoOscuro }),
@@ -52,7 +52,9 @@ export const useCarrito = create(
 export const useAuth = create((set) => ({
   usuario: null,
   perfil: null,
+  cargandoAuth: true,
   setUsuario: (usuario) => set({ usuario }),
   setPerfil: (perfil) => set({ perfil }),
-  logout: () => set({ usuario: null, perfil: null }),
+  setCargandoAuth: (cargandoAuth) => set({ cargandoAuth }),
+  logout: () => set({ usuario: null, perfil: null, cargandoAuth: false }),
 }))
