@@ -45,8 +45,9 @@ class ErrorBoundary extends Component {
         <div style={{ minHeight: '100vh', background: '#070a12', color: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, fontFamily: 'sans-serif' }}>
           <div style={{ maxWidth: 520, background: '#0f1523', border: '1px solid #ef4444', borderRadius: 16, padding: 24 }}>
             <h2 style={{ color: '#f87171', marginBottom: 10 }}>Error de renderizado en la aplicación</h2>
-            <p style={{ fontSize: 13, color: '#cbd5e1', marginBottom: 16 }}>
-              {this.state.error?.message || 'Error inesperado'}
+            <p style={{ fontSize: 12, color: '#cbd5e1', marginBottom: 16, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+  {this.state.error?.message || String(this.state.error) || 'Error inesperado'}
+</p>
             </p>
             <button
               onClick={() => { this.setState({ error: null }); window.location.reload() }}
