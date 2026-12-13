@@ -1,23 +1,24 @@
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom'
-import { LayoutDashboard, Package, Tag, ShoppingBag, Users, LogOut, Menu, MessageCircle, TrendingUp, Warehouse, Tag as TagIcon, Receipt, BarChart2, Calculator, Cpu, Moon, Sun } from 'lucide-react'
+import { LayoutDashboard, Package, Tag, ShoppingBag, Users, LogOut, Menu, MessageCircle, TrendingUp, Warehouse, Tag as TagIcon, Receipt, BarChart2, Calculator, Cpu, Moon, Sun, Repeat } from 'lucide-react'
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth, useTienda } from '../../store'
 import toast from 'react-hot-toast'
 
 const menu = [
-  { to: '/admin',            label: 'Dashboard',        icon: LayoutDashboard, exact: true },
-  { to: '/admin/productos',  label: 'Servicios / Prod.', icon: Package },
-  { to: '/admin/categorias', label: 'Categorías',        icon: Tag },
-  { to: '/admin/almacen',    label: 'Almacén',           icon: Warehouse },
-  { to: '/admin/pedidos',    label: 'Pedidos Web',       icon: MessageCircle },
-  { to: '/admin/ventas',     label: 'Suscripciones',     icon: ShoppingBag },
-  { to: '/admin/compras',    label: 'Cuentas Madre',     icon: Receipt },
-  { to: '/admin/inventario', label: 'Inventario',        icon: BarChart2 },
-  { to: '/admin/analisis',   label: 'Análisis',          icon: TrendingUp },
-  { to: '/admin/precios',    label: 'Etiquetas',         icon: TagIcon },
-  { to: '/admin/calculador', label: 'Calculador',        icon: Calculator },
-  { to: '/admin/usuarios',   label: 'Usuarios',          icon: Users },
+  { to: '/admin',               label: 'Dashboard',        icon: LayoutDashboard, exact: true },
+  { to: '/admin/productos',     label: 'Servicios / Prod.', icon: Package },
+  { to: '/admin/categorias',    label: 'Categorías',        icon: Tag },
+  { to: '/admin/almacen',       label: 'Almacén',           icon: Warehouse },
+  { to: '/admin/pedidos',       label: 'Pedidos Web',       icon: MessageCircle },
+  { to: '/admin/ventas',        label: 'Ventas',            icon: ShoppingBag },
+  { to: '/admin/suscripciones', label: 'Suscripciones',     icon: Repeat },
+  { to: '/admin/compras',       label: 'Cuentas Madre',     icon: Receipt },
+  { to: '/admin/inventario',    label: 'Inventario',        icon: BarChart2 },
+  { to: '/admin/analisis',      label: 'Análisis',          icon: TrendingUp },
+  { to: '/admin/precios',       label: 'Etiquetas',         icon: TagIcon },
+  { to: '/admin/calculador',    label: 'Calculador',        icon: Calculator },
+  { to: '/admin/usuarios',      label: 'Usuarios',          icon: Users },
 ]
 
 export default function AdminLayout() {
@@ -42,20 +43,17 @@ export default function AdminLayout() {
   return (
     <div style={{ display: 'flex', minHeight: '100vh', background: 'var(--fondo)', color: 'var(--texto)' }}>
 
-      {/* Overlay mobile */}
       {sidebarAbierto && (
         <div onClick={() => setSidebarAbierto(false)}
           style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 99 }} />
       )}
 
-      {/* Sidebar */}
       <aside style={{
         width: 235, background: 'var(--blanco)', borderRight: '1px solid var(--borde)',
         display: 'flex', flexDirection: 'column', flexShrink: 0,
         position: 'fixed', top: 0, left: sidebarAbierto ? 0 : -235, height: '100vh',
         zIndex: 100, transition: 'left 0.25s ease', overflowY: 'auto'
       }}>
-        {/* Cabecera SuscriTech Global */}
         <div style={{ padding: '18px 16px', borderBottom: '1px solid var(--borde)', display: 'flex', alignItems: 'center', gap: 10 }}>
           <div style={{
             width: 36, height: 36, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
@@ -104,9 +102,7 @@ export default function AdminLayout() {
         </div>
       </aside>
 
-      {/* Contenido principal */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-        {/* Header Superior */}
         <header style={{ background: 'var(--blanco)', borderBottom: '1px solid var(--borde)', padding: '0 16px', height: 56, display: 'flex', alignItems: 'center', gap: 12 }}>
           <button onClick={() => setSidebarAbierto(true)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--texto)', display: 'flex', padding: 4 }}>
             <Menu size={22} />
@@ -116,7 +112,6 @@ export default function AdminLayout() {
           </span>
 
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 }}>
-            {/* Botón Modo Oscuro / Claro */}
             <button
               type="button"
               onClick={toggleModoOscuro}
@@ -133,7 +128,7 @@ export default function AdminLayout() {
           </div>
         </header>
 
-        <main style={{ flex: 1, padding: '24px 16px', maxWidth: 1000, width: '100%' }}>
+        <main style={{ flex: 1, padding: '24px 16px', maxWidth: 1040, width: '100%' }}>
           <Outlet />
         </main>
       </div>
