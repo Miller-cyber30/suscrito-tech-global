@@ -42,7 +42,7 @@ export default function AdminVentas() {
   const [paginaActual, setPaginaActual]     = useState(1)
   const [itemsPorPagina, setItemsPorPagina] = useState(50)
 
-  const [formDigital, setFormDigital] = useState({
+  const [formVenta, setFormVenta] = useState({
     producto_id: '',
     compra_madre_id: '',
     cliente_usuario_id: '',
@@ -69,12 +69,12 @@ export default function AdminVentas() {
   }, [desde, hasta])
 
   useEffect(() => {
-    if (formDigital.fecha_compra && formDigital.duracion_meses) {
-      const f = new Date(formDigital.fecha_compra + 'T12:00:00')
-      f.setMonth(f.getMonth() + Number(formDigital.duracion_meses))
-      setFormDigital(prev => ({ ...prev, fecha_vencimiento: f.toISOString().split('T')[0] }))
+    if (formVenta.fecha_compra && formVenta.duracion_meses) {
+      const f = new Date(formVenta.fecha_compra + 'T12:00:00')
+      f.setMonth(f.getMonth() + Number(formVenta.duracion_meses))
+      setFormVenta(prev => ({ ...prev, fecha_vencimiento: f.toISOString().split('T')[0] }))
     }
-  }, [formDigital.fecha_compra, formDigital.duracion_meses])
+  }, [formVenta.fecha_compra, formVenta.duracion_meses])
 
   async function cargar() {
     setCargando(true)
@@ -113,7 +113,7 @@ export default function AdminVentas() {
   function abrirModal() {
     const hoy = new Date().toISOString().split('T')[0]
     const venc = new Date(); venc.setMonth(venc.getMonth() + 3)
-    setFormDigital({
+    setFormVenta({
       producto_id: '', compra_madre_id: '', cliente_usuario_id: '',
       cliente_nombre: '', cliente_whatsapp: '', cliente_correo: '',
       plataforma_venta: 'WhatsApp', precio: '3.00', duracion_meses: 3,
@@ -127,17 +127,18 @@ export default function AdminVentas() {
     return texto ? texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase() : ""
   }
 
-  async function guardarVentaDigital() {
-    if (!formDigital.producto_id) return toast.error('Selecciona el servicio vendido')
-    if (!formDigital.cliente_nombre.trim()) return toast.error('Ingresa el nombre del cliente')
-    if (!formDigital.precio || Number(formDigital.precio) <= 0) return toast.error('Ingresa un precio válido')
+  // Registra una venta independiente y crea la suscripción activa asociada
+  async function guardarVenta() {
+    if (!formVenta.producto_id) return toast.error('Selecciona el servicio vendido')
+    if (!formVenta.cliente_nombre.trim()) return toast.error('Ingresa el nombre del cliente')
+    if (!formVenta.precio || Number(formVenta.precio) <= 0) return toast.error('Ingresa un precio válido')
 
-    const prodSel = productos.find(p => p.id === formDigital.producto_id)
+    const prodSel = productos.find(p => p.id === formVenta.producto_id)
     if (prodSel && prodSel.stock < 1) return toast.error('Sin stock disponible para este servicio')
 
     setGuardando(true)
     try {
-      const precioFinal = parseFloat(formDigital.precio) || 0
+      const precioFinal = parseFloat(formVenta.precio) || 0
       const { data: venta, error: errV } = await supabase
         .from('ventas')
         .insert({
@@ -146,13 +147,17 @@ export default function AdminVentas() {
           tienda:         'miller',
           total:          precioFinal,
           estado:         'completada',
-          nombre_cliente: formDigital.cliente_nombre.trim(),
-          notas:          `${formDigital.plataforma_venta} | ${formDigital.cliente_correo}`,
-          created_at:     formDigital.fecha_compra + 'T' + new Date().toTimeString().split(' ')[0],
+          nombre_cliente: formVenta.cliente_nombre.trim(),
+          telefono_cliente: formVenta.cliente_whatsapp.trim() || null,
+          notas:          `${formVenta.plataforma_venta}${formVenta.cliente_correo ? ` | ${formVenta.cliente_correo}` : ''}`,
+          created_at:     formVenta.fecha_compra + 'T' + new Date().toTimeString().split(' ')[0],
         })
         .select()
         .single()
       if (errV) throw errV
+
+      const hoyStr = new Date().toISOString().split('T')[0]
+      const estadoInicial = formVenta.fecha_vencimiento && formVenta.fecha_vencimiento < hoyStr ? 'vencido' : 'activo'
 
       const { error: errI } = await supabase.from('venta_items').insert({
         venta_id:           venta.id,
@@ -161,26 +166,26 @@ export default function AdminVentas() {
         precio_unitario:    precioFinal,
         cantidad:           1,
         subtotal:           precioFinal,
-        cliente_usuario_id: formDigital.cliente_usuario_id || null,
-        cliente_nombre:     formDigital.cliente_nombre.trim(),
-        cliente_whatsapp:   formDigital.cliente_whatsapp.trim(),
-        cliente_correo:     formDigital.cliente_correo.trim(),
-        plataforma_venta:   formDigital.plataforma_venta,
-        duracion_meses:     Number(formDigital.duracion_meses),
-        fecha_vencimiento:  formDigital.fecha_vencimiento,
-        compra_madre_id:    formDigital.compra_madre_id || null,
-        estado_suscripcion: 'activo'
+        cliente_usuario_id: formVenta.cliente_usuario_id || null,
+        cliente_nombre:     formVenta.cliente_nombre.trim(),
+        cliente_whatsapp:   formVenta.cliente_whatsapp.trim(),
+        cliente_correo:     formVenta.cliente_correo.trim(),
+        plataforma_venta:   formVenta.plataforma_venta,
+        duracion_meses:     Number(formVenta.duracion_meses),
+        fecha_vencimiento:  formVenta.fecha_vencimiento,
+        compra_madre_id:    formVenta.compra_madre_id || null,
+        estado_suscripcion: estadoInicial
       })
       if (errI) throw errI
 
-      if (formDigital.compra_madre_id) {
-        const madre = cuentasMadre.find(m => m.id === formDigital.compra_madre_id)
+      if (formVenta.compra_madre_id) {
+        const madre = cuentasMadre.find(m => m.id === formVenta.compra_madre_id)
         if (madre) {
           await supabase.from('compras').update({ cupos_usados: Number(madre.cupos_usados || 0) + 1 }).eq('id', madre.id)
         }
       }
 
-      toast.success('Suscripción registrada con éxito 🚀')
+      toast.success('Venta registrada y suscripción activada 🚀')
       setModalVenta(false)
       cargar()
     } catch (e) {
@@ -203,13 +208,13 @@ export default function AdminVentas() {
 
   async function eliminarVenta(itemId, esUltimo) {
     const msg = esUltimo
-      ? '¿Eliminar esta suscripción? Se eliminará el registro y se restaurará el stock.'
-      : '¿Eliminar este servicio de la venta? Se restaurará su stock.'
+      ? '¿Eliminar esta venta? Se eliminará el registro y se restaurará el stock.'
+      : '¿Eliminar este producto de la venta? Se restaurará su stock.'
     if (!confirm(msg)) return
     try {
       const { error } = await supabase.rpc('revertir_item', { item_uuid: itemId })
       if (error) throw error
-      toast.success('Suscripción eliminada y stock restaurado')
+      toast.success('Venta eliminada y stock restaurado')
       cargar()
     } catch (e) {
       toast.error('Error: ' + e.message)
@@ -238,7 +243,7 @@ export default function AdminVentas() {
 
   const exportarTXT = () => {
     if (lineasFiltradas.length === 0) return toast.error('No hay ventas para exportar')
-    let contenido = `HISTORIAL DE SUSCRIPCIONES - SUSCRITECH GLOBAL\nDesde: ${formatearFecha(desde)} - Hasta: ${formatearFecha(hasta)}\n\n`
+    let contenido = `HISTORIAL DE VENTAS - SUSCRITECH GLOBAL\nDesde: ${formatearFecha(desde)} - Hasta: ${formatearFecha(hasta)}\n\n`
     contenido += `FECHA       | SERVICIO                  | CLIENTE              | CORREO                    | PLATAFORMA   | VENCE      | SUBTOTAL\n`
     contenido += `-------------------------------------------------------------------------------------------------------------------------------------\n`
     lineasFiltradas.forEach(l => {
@@ -262,7 +267,7 @@ export default function AdminVentas() {
   const exportarPDF = () => {
     if (lineasFiltradas.length === 0) return toast.error('No hay ventas para exportar')
     const doc = new jsPDF('landscape')
-    doc.text(`Registro de Suscripciones - SuscriTech Global`, 14, 15)
+    doc.text(`Historial de Ventas - SuscriTech Global`, 14, 15)
     doc.setFontSize(10)
     doc.text(`Desde: ${formatearFecha(desde)} - Hasta: ${formatearFecha(hasta)}`, 14, 22)
 
@@ -338,7 +343,7 @@ export default function AdminVentas() {
     <div>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, flexWrap: 'wrap', gap: 10 }}>
         <h1 style={{ fontFamily: 'var(--fuente-display)', fontSize: 24, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Cpu size={24} color="#7c3aed" /> Ventas & Suscripciones<span style={{ color: '#06b6d4' }}>.</span>
+          <Cpu size={24} color="#7c3aed" /> Ventas<span style={{ color: '#06b6d4' }}>.</span>
         </h1>
         <div style={{ display: 'flex', background: 'var(--fondo)', padding: 4, borderRadius: 8, gap: 4 }}>
           <button onClick={() => setTabActual('historial')} className={tabActual === 'historial' ? 'btn-primary' : 'btn-ghost'} style={{ fontSize: 13, padding: '6px 12px', background: tabActual === 'historial' ? colorTema : 'transparent', border: 'none' }}><List size={16} /> Historial y Registro</button>
@@ -378,7 +383,7 @@ export default function AdminVentas() {
               </div>
 
               <div style={{ marginLeft: 'auto', textAlign: 'right', minWidth: '120px' }}>
-                <p style={{ fontSize: 12, color: 'var(--texto-suave)' }}>{totalProductos} suscripciones</p>
+                <p style={{ fontSize: 12, color: 'var(--texto-suave)' }}>{totalProductos} ventas</p>
                 <p style={{ fontFamily: 'var(--fuente-cuerpo)', fontVariantNumeric: 'tabular-nums', fontWeight: 800, fontSize: 18, color: '#06b6d4' }}>
                   S/ {totalPeriodo.toFixed(2)}
                 </p>
@@ -386,8 +391,8 @@ export default function AdminVentas() {
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
-              <button onClick={abrirModal} className="btn-primary" style={{ gap: 6, width: '100%', maxWidth: 260, justifyContent: 'center' }}>
-                <Plus size={15} /> Registrar Suscripción Digital
+              <button onClick={abrirModal} className="btn-primary" style={{ gap: 6, width: '100%', maxWidth: 240, justifyContent: 'center' }}>
+                <Plus size={15} /> Registrar Venta
               </button>
             </div>
           </div>
@@ -395,7 +400,7 @@ export default function AdminVentas() {
           {cargando ? <div className="spinner" /> : lineasFiltradas.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--texto-suave)' }}>
               <ShoppingBag size={40} style={{ margin: '0 auto 12px', opacity: 0.2 }} />
-              <p>{busquedaVentas ? 'No se encontraron registros con esa búsqueda' : 'No hay suscripciones en este periodo'}</p>
+              <p>{busquedaVentas ? 'No se encontraron registros con esa búsqueda' : 'No hay ventas en este periodo'}</p>
             </div>
           ) : (
             <>
@@ -434,7 +439,7 @@ export default function AdminVentas() {
                         <p style={{ fontSize: 11.5, color: 'var(--texto-suave)', marginTop: 4, lineHeight: 1.4, fontVariantNumeric: 'tabular-nums' }}>
                           👤 <b style={{ color: 'var(--texto)' }}>{l.cliente_nombre || 'Cliente'}</b> · 📱 {l.cliente_whatsapp || 'S/N'} · ✉️ {l.cliente_correo || 'S/C'}
                           <br />
-                          📅 Adquirido: <b>{formatearFecha(l.fecha)}</b> &nbsp;·&nbsp; ⏳ <b style={{ color: '#f87171' }}>Vence: {formatearFecha(l.fecha_vencimiento)}</b>
+                          📅 Fecha venta: <b>{formatearFecha(l.fecha)}</b> &nbsp;·&nbsp; ⏳ <b style={{ color: '#f87171' }}>Vence: {formatearFecha(l.fecha_vencimiento)}</b>
                         </p>
                       </div>
 
@@ -447,7 +452,7 @@ export default function AdminVentas() {
                       <button
                         onClick={() => { setItemAsociar(l); setUsuarioAsociarId(l.cliente_usuario_id || '') }}
                         className="btn-ghost"
-                        title="Asociar esta compra a un usuario registrado"
+                        title="Asociar esta venta a un usuario registrado"
                         style={{ padding: '6px 10px', fontSize: 11, color: '#06b6d4' }}>
                         <Link2 size={14} /> Asociar
                       </button>
@@ -483,7 +488,7 @@ export default function AdminVentas() {
               <h3 style={{ fontSize: 26, fontWeight: 800, marginTop: 4, color: '#10b981' }}>S/ {ingresoTotal.toFixed(2)}</h3>
             </div>
             <div className="card" style={{ padding: 20, borderTop: '3px solid #3b82f6' }}>
-              <p style={{ fontSize: 12, color: 'var(--texto-suave)', fontWeight: 600 }}>Suscripciones Vendidas</p>
+              <p style={{ fontSize: 12, color: 'var(--texto-suave)', fontWeight: 600 }}>Unidades Vendidas</p>
               <h3 style={{ fontSize: 26, fontWeight: 800, marginTop: 4 }}>{productosVendidosStats}</h3>
             </div>
             <div className="card" style={{ padding: 20 }}>
@@ -529,7 +534,7 @@ export default function AdminVentas() {
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 250, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
           <div className="card" style={{ width: '100%', maxWidth: 440, padding: 24, borderTop: '4px solid #06b6d4' }}>
             <h3 style={{ fontSize: 17, fontWeight: 800, marginBottom: 8 }}>
-              🔗 Asociar Compra a un Cliente Registrado
+              🔗 Asociar Venta a un Cliente Registrado
             </h3>
             <p style={{ fontSize: 12, color: 'var(--texto-suave)', marginBottom: 14 }}>
               Servicio: <b>{itemAsociar.nombre_producto}</b> ({itemAsociar.cliente_correo || itemAsociar.cliente_nombre})
@@ -557,19 +562,19 @@ export default function AdminVentas() {
           <div className="card" style={{ width: '100%', maxWidth: 540, maxHeight: '92vh', overflowY: 'auto', padding: 24, borderTop: '4px solid #7c3aed' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
               <h2 style={{ fontFamily: 'var(--fuente-display)', fontWeight: 800, fontSize: 18, color: '#a855f7' }}>
-                Registrar Venta de Servicio / Suscripción
+                Registrar Venta
               </h2>
               <button onClick={() => setModalVenta(false)} style={{ background: 'none', border: 'none', cursor: 'pointer' }}><X size={20} color="var(--texto-suave)" /></button>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div>
-                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>1. Servicio contratado *</label>
+                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>1. Servicio vendido *</label>
                 <select
-                  value={formDigital.producto_id}
+                  value={formVenta.producto_id}
                   onChange={e => {
                     const prod = productos.find(x => x.id === e.target.value)
-                    setFormDigital({ ...formDigital, producto_id: e.target.value, precio: prod ? prod.precio : formDigital.precio })
+                    setFormVenta({ ...formVenta, producto_id: e.target.value, precio: prod ? prod.precio : formVenta.precio })
                   }}
                   style={{ width: '100%', fontSize: 13 }}>
                   <option value="">-- Selecciona Servicio (Canva, Google, HBO...) --</option>
@@ -584,15 +589,15 @@ export default function AdminVentas() {
                   🔗 Asociar a Usuario Registrado en la Web (Opcional)
                 </label>
                 <select
-                  value={formDigital.cliente_usuario_id}
+                  value={formVenta.cliente_usuario_id}
                   onChange={e => {
                     const u = usuariosDB.find(x => x.id === e.target.value)
-                    setFormDigital({
-                      ...formDigital,
+                    setFormVenta({
+                      ...formVenta,
                       cliente_usuario_id: e.target.value,
-                      cliente_nombre: u && !formDigital.cliente_nombre ? (u.nombre || '') : formDigital.cliente_nombre,
-                      cliente_whatsapp: u && !formDigital.cliente_whatsapp ? (u.telefono || '') : formDigital.cliente_whatsapp,
-                      cliente_correo: u && !formDigital.cliente_correo ? (u.email || '') : formDigital.cliente_correo
+                      cliente_nombre: u && !formVenta.cliente_nombre ? (u.nombre || '') : formVenta.cliente_nombre,
+                      cliente_whatsapp: u && !formVenta.cliente_whatsapp ? (u.telefono || '') : formVenta.cliente_whatsapp,
+                      cliente_correo: u && !formVenta.cliente_correo ? (u.email || '') : formVenta.cliente_correo
                     })
                   }}
                   style={{ width: '100%', fontSize: 12 }}>
@@ -608,7 +613,7 @@ export default function AdminVentas() {
                   <label style={{ fontSize: 11, fontWeight: 600, display: 'block', marginBottom: 4, color: 'var(--texto-suave)' }}>
                     Cuenta Madre / Equipo de origen (Opcional)
                   </label>
-                  <select value={formDigital.compra_madre_id} onChange={e => setFormDigital({ ...formDigital, compra_madre_id: e.target.value })} style={{ width: '100%', fontSize: 12 }}>
+                  <select value={formVenta.compra_madre_id} onChange={e => setFormVenta({ ...formVenta, compra_madre_id: e.target.value })} style={{ width: '100%', fontSize: 12 }}>
                     <option value="">-- Automático / Sin cuenta específica --</option>
                     {cuentasMadre.map(m => (
                       <option key={m.id} value={m.id}>
@@ -622,23 +627,23 @@ export default function AdminVentas() {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <div>
                   <label style={{ fontSize: 11, fontWeight: 600, display: 'block', marginBottom: 4 }}><User size={12}/> Nombre del Cliente *</label>
-                  <input type="text" placeholder="Ej: Juan Pérez" value={formDigital.cliente_nombre} onChange={e => setFormDigital({ ...formDigital, cliente_nombre: e.target.value })} style={{ fontSize: 13 }} />
+                  <input type="text" placeholder="Ej: Juan Pérez" value={formVenta.cliente_nombre} onChange={e => setFormVenta({ ...formVenta, cliente_nombre: e.target.value })} style={{ fontSize: 13 }} />
                 </div>
                 <div>
                   <label style={{ fontSize: 11, fontWeight: 600, display: 'block', marginBottom: 4 }}><Phone size={12}/> WhatsApp del Cliente</label>
-                  <input type="text" placeholder="Ej: 924545856" value={formDigital.cliente_whatsapp} onChange={e => setFormDigital({ ...formDigital, cliente_whatsapp: e.target.value })} style={{ fontSize: 13 }} />
+                  <input type="text" placeholder="Ej: 924545856" value={formVenta.cliente_whatsapp} onChange={e => setFormVenta({ ...formVenta, cliente_whatsapp: e.target.value })} style={{ fontSize: 13 }} />
                 </div>
               </div>
 
               <div>
                 <label style={{ fontSize: 11, fontWeight: 600, display: 'block', marginBottom: 4 }}><Mail size={12}/> Correo de la Cuenta Activada (Opcional)</label>
-                <input type="email" placeholder="cliente@gmail.com" value={formDigital.cliente_correo} onChange={e => setFormDigital({ ...formDigital, cliente_correo: e.target.value })} style={{ fontSize: 13 }} />
+                <input type="email" placeholder="cliente@gmail.com" value={formVenta.cliente_correo} onChange={e => setFormVenta({ ...formVenta, cliente_correo: e.target.value })} style={{ fontSize: 13 }} />
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <div>
                   <label style={{ fontSize: 11, fontWeight: 600, display: 'block', marginBottom: 4 }}><Globe size={12}/> Plataforma de Venta</label>
-                  <select value={formDigital.plataforma_venta} onChange={e => setFormDigital({ ...formDigital, plataforma_venta: e.target.value })} style={{ fontSize: 13 }}>
+                  <select value={formVenta.plataforma_venta} onChange={e => setFormVenta({ ...formVenta, plataforma_venta: e.target.value })} style={{ fontSize: 13 }}>
                     <option value="WhatsApp">WhatsApp</option>
                     <option value="Marketplace">Facebook Marketplace</option>
                     <option value="Mercado Libre">Mercado Libre</option>
@@ -648,7 +653,7 @@ export default function AdminVentas() {
                 </div>
                 <div>
                   <label style={{ fontSize: 11, fontWeight: 600, display: 'block', marginBottom: 4 }}>Precio Cobrado (S/) *</label>
-                  <input type="number" step="0.1" value={formDigital.precio} onChange={e => setFormDigital({ ...formDigital, precio: e.target.value })} style={{ fontSize: 14, fontWeight: 800, color: '#38bdf8' }} />
+                  <input type="number" step="0.1" value={formVenta.precio} onChange={e => setFormVenta({ ...formVenta, precio: e.target.value })} style={{ fontSize: 14, fontWeight: 800, color: '#38bdf8' }} />
                 </div>
               </div>
 
@@ -663,11 +668,11 @@ export default function AdminVentas() {
                     { m: 6, p: '5.00', label: '6 Meses (S/5)' },
                     { m: 12, p: '8.00', label: '12 Meses (S/8)' }
                   ].map(plan => {
-                    const seleccionado = Number(formDigital.duracion_meses) === plan.m
+                    const seleccionado = Number(formVenta.duracion_meses) === plan.m
                     return (
                       <button
                         key={plan.m} type="button"
-                        onClick={() => setFormDigital({ ...formDigital, duracion_meses: plan.m, precio: plan.p })}
+                        onClick={() => setFormVenta({ ...formVenta, duracion_meses: plan.m, precio: plan.p })}
                         style={{
                           padding: '7px 12px', fontSize: 11, fontWeight: 700, borderRadius: 8, cursor: 'pointer',
                           border: seleccionado ? '2px solid #06b6d4' : '1px solid var(--borde)',
@@ -683,23 +688,23 @@ export default function AdminVentas() {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
                   <div>
                     <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--texto-suave)', display: 'block', marginBottom: 4 }}>Fecha Inicio</label>
-                    <input type="date" value={formDigital.fecha_compra} onChange={e => setFormDigital({ ...formDigital, fecha_compra: e.target.value })} style={{ fontSize: 12 }} />
+                    <input type="date" value={formVenta.fecha_compra} onChange={e => setFormVenta({ ...formVenta, fecha_compra: e.target.value })} style={{ fontSize: 12 }} />
                   </div>
                   <div>
                     <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--texto-suave)', display: 'block', marginBottom: 4 }}>Meses</label>
-                    <input type="number" min="1" value={formDigital.duracion_meses} onChange={e => setFormDigital({ ...formDigital, duracion_meses: e.target.value })} style={{ fontSize: 12 }} />
+                    <input type="number" min="1" value={formVenta.duracion_meses} onChange={e => setFormVenta({ ...formVenta, duracion_meses: e.target.value })} style={{ fontSize: 12 }} />
                   </div>
                   <div>
                     <label style={{ fontSize: 11, fontWeight: 800, color: '#06b6d4', display: 'block', marginBottom: 4 }}>
-                      Vence ({formatearFecha(formDigital.fecha_vencimiento)})
+                      Vence ({formatearFecha(formVenta.fecha_vencimiento)})
                     </label>
-                    <input type="date" value={formDigital.fecha_vencimiento} onChange={e => setFormDigital({ ...formDigital, fecha_vencimiento: e.target.value })} style={{ fontSize: 12, fontWeight: 700, border: '1.5px solid #06b6d4' }} />
+                    <input type="date" value={formVenta.fecha_vencimiento} onChange={e => setFormVenta({ ...formVenta, fecha_vencimiento: e.target.value })} style={{ fontSize: 12, fontWeight: 700, border: '1.5px solid #06b6d4' }} />
                   </div>
                 </div>
               </div>
 
-              <button onClick={guardarVentaDigital} disabled={guardando} className="btn-primary" style={{ width: '100%', justifyContent: 'center', padding: 12, marginTop: 4 }}>
-                {guardando ? 'Registrando...' : 'Registrar Suscripción'}
+              <button onClick={guardarVenta} disabled={guardando} className="btn-primary" style={{ width: '100%', justifyContent: 'center', padding: 12, marginTop: 4 }}>
+                {guardando ? 'Registrando...' : 'Registrar Venta'}
               </button>
             </div>
           </div>
