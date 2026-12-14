@@ -9,6 +9,8 @@ import Categoria from './pages/Categoria'
 import Carrito from './pages/Carrito'
 import Login from './pages/Login'
 import MiCuenta from './pages/MiCuenta'
+import Musica from './pages/Musica'
+import ReproductorGlobal from './components/ReproductorGlobal'
 
 import AdminLayout from './pages/admin/AdminLayout'
 import AdminDashboard from './pages/admin/AdminDashboard'
@@ -190,6 +192,7 @@ export default function App() {
         <Route path="/carrito" element={<Carrito />} />
         <Route path="/login" element={<Login />} />
         <Route path="/mi-cuenta" element={<MiCuenta />} />
+        <Route path="/musica" element={<Musica />} />
 
         <Route
           path="/admin"
@@ -228,6 +231,7 @@ export default function App() {
 
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      <ReproductorGlobal />
     </ErrorBoundary>
   )
 }
