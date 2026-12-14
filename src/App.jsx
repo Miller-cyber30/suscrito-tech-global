@@ -230,3 +230,7 @@ return (
       </Routes>
     </ErrorBoundary>
   )
+</Routes>
+    </ErrorBoundary>
+  )
+}
