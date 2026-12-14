@@ -1,0 +1,19 @@
+{
+  "name": "SuscriTech Global & Música",
+  "short_name": "SuscriTech",
+  "description": "Suscripciones digitales Pro y reproductor de música con modo sin internet.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#070a12",
+  "theme_color": "#070a12",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
