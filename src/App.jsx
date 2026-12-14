@@ -170,65 +170,63 @@ export default function App() {
     }
   }, [])
 
-  return (
+return (
     <ErrorBoundary>
-        <Toaster
-          position="top-center"
-          toastOptions={{
-            style: {
-              background: '#0f1523',
-              color: '#f8fafc',
-              border: '1px solid #1e293b',
-              fontSize: '13px',
-              borderRadius: '12px'
-            }
-          }}
-        />
-        <Routes>
-          <Route path="/" element={<Inicio />} />
-          <Route path="/categoria/:id" element={<Categoria />} />
-          <Route path="/carrito" element={<Carrito />} />
-          <Route path="/login" element={<Login />} />
-          <Route path="/mi-cuenta" element={<MiCuenta />} />
+      <Toaster
+        position="top-center"
+        toastOptions={{
+          style: {
+            background: '#0f1523',
+            color: '#f8fafc',
+            border: '1px solid #1e293b',
+            fontSize: '13px',
+            borderRadius: '12px'
+          }
+        }}
+      />
+      <Routes>
+        <Route path="/" element={<Inicio />} />
+        <Route path="/categoria/:id" element={<Categoria />} />
+        <Route path="/carrito" element={<Carrito />} />
+        <Route path="/login" element={<Login />} />
+        <Route path="/mi-cuenta" element={<MiCuenta />} />
 
-          <Route
-            path="/admin"
-            element={
-              <RutaProtegida rolRequerido="admin">
-                <AdminLayout />
-              </RutaProtegida>
-            }
-          >
-            <Route index element={<AdminDashboard />} />
-            <Route path="productos" element={<AdminProductos />} />
-            <Route path="categorias" element={<AdminCategorias />} />
-            <Route path="almacen" element={<AdminAlmacen />} />
-            <Route path="pedidos" element={<AdminPedidos />} />
-            <Route path="ventas" element={<AdminVentas />} />
-            <Route path="suscripciones" element={<AdminSuscripciones />} />
-            <Route path="compras" element={<AdminCompras />} />
-            <Route path="compras/:id" element={<AdminCompraDetalle />} />
-            <Route path="precios" element={<AdminPrecios />} />
-            <Route path="inventario" element={<AdminInventario />} />
-            <Route path="analisis" element={<AdminAnalisis />} />
-            <Route path="calculador" element={<AdminCalculador />} />
-            <Route path="usuarios" element={<AdminUsuarios />} />
-          </Route>
+        <Route
+          path="/admin"
+          element={
+            <RutaProtegida rolRequerido="admin">
+              <AdminLayout />
+            </RutaProtegida>
+          }
+        >
+          <Route index element={<AdminDashboard />} />
+          <Route path="productos" element={<AdminProductos />} />
+          <Route path="categorias" element={<AdminCategorias />} />
+          <Route path="almacen" element={<AdminAlmacen />} />
+          <Route path="pedidos" element={<AdminPedidos />} />
+          <Route path="ventas" element={<AdminVentas />} />
+          <Route path="suscripciones" element={<AdminSuscripciones />} />
+          <Route path="compras" element={<AdminCompras />} />
+          <Route path="compras/:id" element={<AdminCompraDetalle />} />
+          <Route path="precios" element={<AdminPrecios />} />
+          <Route path="inventario" element={<AdminInventario />} />
+          <Route path="analisis" element={<AdminAnalisis />} />
+          <Route path="calculador" element={<AdminCalculador />} />
+          <Route path="usuarios" element={<AdminUsuarios />} />
+        </Route>
 
-          <Route
-            path="/vendedor"
-            element={
-              <RutaProtegida rolRequerido="vendedor">
-                <VendedorLayout />
-              </RutaProtegida>
-            }
-          >
-            <Route index element={<VendedorVenta />} />
-          </Route>
+        <Route
+          path="/vendedor"
+          element={
+            <RutaProtegida rolRequerido="vendedor">
+              <VendedorLayout />
+            </RutaProtegida>
+          }
+        >
+          <Route index element={<VendedorVenta />} />
+        </Route>
 
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </BrowserRouter>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
     </ErrorBoundary>
   )
-}
