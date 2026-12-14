@@ -1,5 +1,5 @@
 import { Component, useEffect } from 'react'
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { Routes, Route, Navigate } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
 import { supabase } from './lib/supabase'
 import { useAuth } from './store'
@@ -170,7 +170,7 @@ export default function App() {
     }
   }, [])
 
-return (
+  return (
     <ErrorBoundary>
       <Toaster
         position="top-center"
@@ -228,9 +228,6 @@ return (
 
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-    </ErrorBoundary>
-  )
-</Routes>
     </ErrorBoundary>
   )
 }
