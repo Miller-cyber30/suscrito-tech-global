@@ -172,7 +172,6 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <BrowserRouter>
         <Toaster
           position="top-center"
           toastOptions={{
