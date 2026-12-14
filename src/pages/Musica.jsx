@@ -13,7 +13,9 @@ import {
   Trash2,
   X,
   CheckCircle2,
-  Youtube
+  Youtube,
+  FolderUp,
+  FileAudio
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { supabase } from '../lib/supabase'
@@ -25,10 +27,10 @@ import {
   eliminarCancionOffline
 } from '../lib/musicaOffline'
 
-// Configura aquí la URL de tu backend de búsqueda y conversión MP3 cuando lo levantes
-const API_MUSICA_URL = import.meta.env.VITE_API_MUSICA_URL || ''
+const API_MUSICA_URL = import.meta.env.VITE_API_MUSICA_URL || 'http://localhost:8000'
+const FORMATOS_AUDIO = /\.(mp3|m4a|ogg|wav|webm|aac|flac)$/i
 
-function parsearNombreArchivo(nombreArchivo = '') {
+function parsearNombreArchivo(nombreArchivo = '', generoPorDefecto = 'Cumbia') {
   const sinExtension = String(nombreArchivo)
     .replace(/\.[^/.]+$/, '')
     .replace(/[_]+/g, ' ')
@@ -44,31 +46,22 @@ function parsearNombreArchivo(nombreArchivo = '') {
     tituloDetectado = partes.slice(1).join(' - ').trim()
   }
 
-  const textoCompleto = `${artistaDetectado} ${tituloDetectado}`.toLowerCase()
-  let generoDetectado = 'General'
-
-  if (
-    /(cumbia|orquesta|grupo 5|agua marina|armonia 10|yaipen|candela|papillon|corazon serrano|mallanep|lobo)/i.test(
-      textoCompleto
-    )
-  ) {
-    generoDetectado = 'Cumbia'
-  } else if (/salsa/i.test(textoCompleto)) {
-    generoDetectado = 'Salsa'
-  } else if (/bachata/i.test(textoCompleto)) {
-    generoDetectado = 'Bachata'
-  } else if (/rock|metal/i.test(textoCompleto)) {
-    generoDetectado = 'Rock'
-  } else if (/huayno|tunantada|folklore/i.test(textoCompleto)) {
-    generoDetectado = 'Folklore'
-  } else if (/reggaeton|urbano|trap/i.test(textoCompleto)) {
-    generoDetectado = 'Urbano'
-  }
-
   return {
-    titulo: tituloDetectado,
+    titulo: tituloDetectado || 'Sin título',
     artista: artistaDetectado || 'Artista independiente',
-    genero: generoDetectado
+    genero: generoPorDefecto || 'General'
+  }
+}
+
+function extraerRutaStorageDesdeUrl(url = '') {
+  try {
+    const u = new URL(url)
+    const marcador = '/object/public/musica/'
+    const idx = u.pathname.indexOf(marcador)
+    if (idx === -1) return null
+    return decodeURIComponent(u.pathname.slice(idx + marcador.length))
+  } catch (_) {
+    return null
   }
 }
 
@@ -90,24 +83,28 @@ export default function Musica() {
   const [pestana, setPestana] = useState('catalogo') // 'catalogo' | 'offline' | 'youtube'
   const [busqueda, setBusqueda] = useState('')
   const [guardandoId, setGuardandoId] = useState(null)
+  const [eliminandoId, setEliminandoId] = useState(null)
   const [online, setOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   )
 
-  // Búsqueda en tiempo real vía backend
+  // Búsqueda en tiempo real vía miniservidor
   const [queryYt, setQueryYt] = useState('')
   const [resultadosYt, setResultadosYt] = useState([])
   const [buscandoYt, setBuscandoYt] = useState(false)
   const [descargandoId, setDescargandoId] = useState(null)
 
-  // Modal subir canción
+  // Modal subir canción (uno o carpeta completa)
   const [modalSubir, setModalSubir] = useState(false)
+  const [modoSubida, setModoSubida] = useState('carpeta') // 'carpeta' | 'archivo'
   const [titulo, setTitulo] = useState('')
   const [artista, setArtista] = useState('')
   const [genero, setGenero] = useState('Cumbia')
   const [archivoAudio, setArchivoAudio] = useState(null)
+  const [archivosCarpeta, setArchivosCarpeta] = useState([])
   const [archivoPortada, setArchivoPortada] = useState(null)
   const [subiendo, setSubiendo] = useState(false)
+  const [progresoSubida, setProgresoSubida] = useState('')
 
   useEffect(() => {
     const onOnline = () => setOnline(true)
@@ -192,18 +189,12 @@ export default function Musica() {
   async function handleBuscarYoutube(e) {
     e.preventDefault()
     if (!queryYt.trim()) return
-    if (!API_MUSICA_URL) {
-      toast.error(
-        'Configura VITE_API_MUSICA_URL apuntando a tu servidor con yt-dlp + FFmpeg'
-      )
-      return
-    }
 
     setBuscandoYt(true)
     try {
       const base = API_MUSICA_URL.replace(/\/$/, '')
       const resp = await fetch(`${base}/api/buscar?q=${encodeURIComponent(queryYt.trim())}`)
-      if (!resp.ok) throw new Error('Error al consultar búsqueda')
+      if (!resp.ok) throw new Error('No se pudo conectar con el miniservidor')
       const data = await resp.json()
       const items = Array.isArray(data?.resultados) ? data.resultados : []
       setResultadosYt(
@@ -218,7 +209,7 @@ export default function Musica() {
         }))
       )
     } catch (err) {
-      toast.error('No se pudo buscar: ' + (err?.message || 'Error'))
+      toast.error('Error en búsqueda: ' + (err?.message || 'Revisa si el miniservidor está encendido'))
     } finally {
       setBuscandoYt(false)
     }
@@ -253,13 +244,9 @@ export default function Musica() {
       await guardarCancionOffline(cancion)
       const actualizadas = await obtenerCancionesOffline()
       setOfflineLista(actualizadas)
-      toast.success(
-        `"${cancion.titulo}" guardada para escuchar sin internet aquí mismo`
-      )
+      toast.success(`"${cancion.titulo}" guardada para escuchar sin internet aquí mismo`)
     } catch (err) {
-      toast.error(
-        'No se pudo guardar sin internet: ' + (err?.message || 'Error')
-      )
+      toast.error('No se pudo guardar sin internet: ' + (err?.message || 'Error'))
     } finally {
       setGuardandoId(null)
     }
@@ -272,15 +259,95 @@ export default function Musica() {
     toast.success('Eliminada del modo sin internet')
   }
 
-  function handleSeleccionarAudio(e) {
+  async function handleEliminarCancionCatalogo(cancion) {
+    if (!usuario) {
+      setMostrarModalLogin(true)
+      return
+    }
+    const confirmar = window.confirm(`¿Eliminar "${cancion.titulo}" de SuscriTech Música?`)
+    if (!confirmar) return
+
+    setEliminandoId(cancion.id)
+    try {
+      const rutaStorage = extraerRutaStorageDesdeUrl(cancion.audio_url)
+      if (rutaStorage) {
+        await supabase.storage.from('musica').remove([rutaStorage])
+      }
+
+      const { error } = await supabase.from('canciones').delete().eq('id', cancion.id)
+      if (error) throw error
+
+      if (idsOfflineSet.has(cancion.id)) {
+        await eliminarCancionOffline(cancion.id)
+      }
+
+      toast.success(`"${cancion.titulo}" eliminada`)
+      await cargarTodo()
+    } catch (err) {
+      toast.error('No se pudo eliminar: ' + (err?.message || 'Error'))
+    } finally {
+      setEliminandoId(null)
+    }
+  }
+
+  function handleSeleccionarArchivo(e) {
     const file = e.target.files?.[0] || null
     setArchivoAudio(file)
     if (file) {
-      const detectado = parsearNombreArchivo(file.name)
+      const detectado = parsearNombreArchivo(file.name, genero)
       setTitulo(detectado.titulo)
       setArtista(detectado.artista)
-      setGenero(detectado.genero)
     }
+  }
+
+  function handleSeleccionarCarpeta(e) {
+    const files = Array.from(e.target.files || []).filter(
+      (f) => FORMATOS_AUDIO.test(f.name) || String(f.type || '').startsWith('audio/')
+    )
+    setArchivosCarpeta(files)
+  }
+
+  async function subirUnArchivoAudio(file, meta) {
+    const timestamp = Date.now() + Math.floor(Math.random() * 1000)
+    const limpio = meta.titulo
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 35)
+
+    const extAudio = file.name.split('.').pop() || 'mp3'
+    const rutaAudio = `${usuario.id}/${timestamp}_${limpio}.${extAudio}`
+
+    const { error: errAudio } = await supabase.storage
+      .from('musica')
+      .upload(rutaAudio, file, { upsert: false })
+    if (errAudio) throw errAudio
+
+    const { data: urlAudioData } = supabase.storage.from('musica').getPublicUrl(rutaAudio)
+
+    let portada_url = null
+    if (archivoPortada) {
+      const extImg = archivoPortada.name.split('.').pop() || 'jpg'
+      const rutaImg = `${usuario.id}/portadas/${timestamp}_${limpio}.${extImg}`
+      const { error: errImg } = await supabase.storage
+        .from('musica')
+        .upload(rutaImg, archivoPortada, { upsert: false })
+      if (!errImg) {
+        const { data: urlImgData } = supabase.storage.from('musica').getPublicUrl(rutaImg)
+        portada_url = urlImgData.publicUrl
+      }
+    }
+
+    const { error: errInsert } = await supabase.from('canciones').insert({
+      titulo: meta.titulo,
+      artista: meta.artista,
+      genero: meta.genero,
+      portada_url,
+      audio_url: urlAudioData.publicUrl,
+      subido_por: usuario.id,
+      activo: true
+    })
+    if (errInsert) throw errInsert
   }
 
   async function handleSubirCancion(e) {
@@ -289,63 +356,59 @@ export default function Musica() {
       setMostrarModalLogin(true)
       return
     }
+
+    const generoFinal = (genero || 'General').trim()
+
+    if (modoSubida === 'carpeta') {
+      if (!archivosCarpeta.length) {
+        toast.error('Selecciona una carpeta con archivos de audio')
+        return
+      }
+      setSubiendo(true)
+      let exitos = 0
+      try {
+        for (let i = 0; i < archivosCarpeta.length; i++) {
+          const f = archivosCarpeta[i]
+          setProgresoSubida(`Subiendo ${i + 1} de ${archivosCarpeta.length}: ${f.name}`)
+          const meta = parsearNombreArchivo(f.name, generoFinal)
+          await subirUnArchivoAudio(f, meta)
+          exitos += 1
+        }
+        toast.success(`¡${exitos} canciones subidas con género "${generoFinal}"!`)
+        setModalSubir(false)
+        setArchivosCarpeta([])
+        setArchivoPortada(null)
+        setProgresoSubida('')
+        await cargarTodo()
+      } catch (err) {
+        toast.error(
+          `Se subieron ${exitos} canciones antes de un error: ` + (err?.message || 'Error')
+        )
+        await cargarTodo()
+      } finally {
+        setSubiendo(false)
+        setProgresoSubida('')
+      }
+      return
+    }
+
     if (!titulo.trim() || !archivoAudio) {
-      toast.error('Ingresa el título y selecciona un archivo MP3/audio')
+      toast.error('Ingresa el título y selecciona un archivo de audio')
       return
     }
 
     setSubiendo(true)
     try {
-      const timestamp = Date.now()
-      const limpio = titulo
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-zA-Z0-9_-]/g, '_')
-        .slice(0, 35)
-
-      const extAudio = archivoAudio.name.split('.').pop() || 'mp3'
-      const rutaAudio = `${usuario.id}/${timestamp}_${limpio}.${extAudio}`
-
-      const { error: errAudio } = await supabase.storage
-        .from('musica')
-        .upload(rutaAudio, archivoAudio, { upsert: false })
-      if (errAudio) throw errAudio
-
-      const { data: urlAudioData } = supabase.storage
-        .from('musica')
-        .getPublicUrl(rutaAudio)
-
-      let portada_url = null
-      if (archivoPortada) {
-        const extImg = archivoPortada.name.split('.').pop() || 'jpg'
-        const rutaImg = `${usuario.id}/portadas/${timestamp}_${limpio}.${extImg}`
-        const { error: errImg } = await supabase.storage
-          .from('musica')
-          .upload(rutaImg, archivoPortada, { upsert: false })
-        if (!errImg) {
-          const { data: urlImgData } = supabase.storage
-            .from('musica')
-            .getPublicUrl(rutaImg)
-          portada_url = urlImgData.publicUrl
-        }
-      }
-
-      const { error: errInsert } = await supabase.from('canciones').insert({
+      setProgresoSubida('Subiendo canción...')
+      await subirUnArchivoAudio(archivoAudio, {
         titulo: titulo.trim(),
         artista: (artista || 'Artista independiente').trim(),
-        genero: (genero || 'General').trim(),
-        portada_url,
-        audio_url: urlAudioData.publicUrl,
-        subido_por: usuario.id,
-        activo: true
+        genero: generoFinal
       })
-      if (errInsert) throw errInsert
-
       toast.success('¡Canción subida a SuscriTech Música!')
       setModalSubir(false)
       setTitulo('')
       setArtista('')
-      setGenero('Cumbia')
       setArchivoAudio(null)
       setArchivoPortada(null)
       await cargarTodo()
@@ -353,6 +416,7 @@ export default function Musica() {
       toast.error('Error al subir canción: ' + (err?.message || 'Error'))
     } finally {
       setSubiendo(false)
+      setProgresoSubida('')
     }
   }
 
@@ -367,10 +431,7 @@ export default function Musica() {
     )
   })
 
-  const restantesGratis = Math.max(
-    0,
-    LIMITE_GRATIS_CANCIONES - escuchadasGratisIds.length
-  )
+  const restantesGratis = Math.max(0, LIMITE_GRATIS_CANCIONES - escuchadasGratisIds.length)
 
   return (
     <div
@@ -425,13 +486,7 @@ export default function Musica() {
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Music size={20} color="#06b6d4" />
-              <span
-                style={{
-                  fontFamily: 'var(--fuente-display)',
-                  fontWeight: 800,
-                  fontSize: 17
-                }}
-              >
+              <span style={{ fontFamily: 'var(--fuente-display)', fontWeight: 800, fontSize: 17 }}>
                 SuscriTech Música
               </span>
             </div>
@@ -511,8 +566,7 @@ export default function Musica() {
         {!usuario && (
           <div
             style={{
-              background:
-                'linear-gradient(135deg, rgba(124, 58, 237, 0.18), rgba(6, 182, 212, 0.14))',
+              background: 'linear-gradient(135deg, rgba(124, 58, 237, 0.18), rgba(6, 182, 212, 0.14))',
               border: '1px solid rgba(56, 189, 248, 0.3)',
               borderRadius: 16,
               padding: '14px 18px',
@@ -526,12 +580,10 @@ export default function Musica() {
           >
             <div>
               <p style={{ fontWeight: 700, fontSize: 14 }}>
-                Prueba gratuita: te quedan <b>{restantesGratis}</b> de{' '}
-                <b>{LIMITE_GRATIS_CANCIONES}</b> canciones gratis
+                Prueba gratuita: te quedan <b>{restantesGratis}</b> de <b>{LIMITE_GRATIS_CANCIONES}</b> canciones gratis
               </p>
               <p style={{ fontSize: 12.5, color: '#cbd5e1', marginTop: 2 }}>
-                Crea una cuenta gratis para escuchar todo el catálogo, guardar
-                sin internet y subir tus propias pistas.
+                Crea una cuenta gratis para escuchar todo el catálogo, guardar sin internet y subir tus propias pistas.
               </p>
             </div>
             <Link
@@ -551,7 +603,7 @@ export default function Musica() {
           </div>
         )}
 
-        {/* Pestañas: Catálogo / Sin internet / Buscar en YouTube */}
+        {/* Pestañas */}
         <div style={{ display: 'flex', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
           <button
             type="button"
@@ -559,14 +611,8 @@ export default function Musica() {
             style={{
               padding: '10px 18px',
               borderRadius: 12,
-              border:
-                pestana === 'catalogo'
-                  ? '1.5px solid #06b6d4'
-                  : '1px solid #1e293b',
-              background:
-                pestana === 'catalogo'
-                  ? 'rgba(6, 182, 212, 0.14)'
-                  : '#0f1523',
+              border: pestana === 'catalogo' ? '1.5px solid #06b6d4' : '1px solid #1e293b',
+              background: pestana === 'catalogo' ? 'rgba(6, 182, 212, 0.14)' : '#0f1523',
               color: pestana === 'catalogo' ? '#38bdf8' : '#94a3b8',
               fontWeight: 700,
               fontSize: 13,
@@ -585,14 +631,8 @@ export default function Musica() {
               gap: 7,
               padding: '10px 18px',
               borderRadius: 12,
-              border:
-                pestana === 'offline'
-                  ? '1.5px solid #10b981'
-                  : '1px solid #1e293b',
-              background:
-                pestana === 'offline'
-                  ? 'rgba(16, 185, 129, 0.14)'
-                  : '#0f1523',
+              border: pestana === 'offline' ? '1.5px solid #10b981' : '1px solid #1e293b',
+              background: pestana === 'offline' ? 'rgba(16, 185, 129, 0.14)' : '#0f1523',
               color: pestana === 'offline' ? '#34d399' : '#94a3b8',
               fontWeight: 700,
               fontSize: 13,
@@ -611,14 +651,8 @@ export default function Musica() {
               gap: 7,
               padding: '10px 18px',
               borderRadius: 12,
-              border:
-                pestana === 'youtube'
-                  ? '1.5px solid #ef4444'
-                  : '1px solid #1e293b',
-              background:
-                pestana === 'youtube'
-                  ? 'rgba(239, 68, 68, 0.14)'
-                  : '#0f1523',
+              border: pestana === 'youtube' ? '1.5px solid #ef4444' : '1px solid #1e293b',
+              background: pestana === 'youtube' ? 'rgba(239, 68, 68, 0.14)' : '#0f1523',
               color: pestana === 'youtube' ? '#f87171' : '#94a3b8',
               fontWeight: 700,
               fontSize: 13,
@@ -660,22 +694,6 @@ export default function Musica() {
               </button>
             </form>
 
-            {!API_MUSICA_URL && (
-              <div
-                style={{
-                  background: '#0f1523',
-                  border: '1px solid rgba(245, 158, 11, 0.35)',
-                  borderRadius: 14,
-                  padding: 16,
-                  marginBottom: 16,
-                  fontSize: 13,
-                  color: '#fde68a'
-                }}
-              >
-                Para buscar en tiempo real y convertir a MP3 con <b>yt-dlp + FFmpeg</b>, conecta tu servidor backend mediante la variable <b>VITE_API_MUSICA_URL</b>.
-              </div>
-            )}
-
             {resultadosYt.length === 0 ? (
               <div
                 style={{
@@ -687,7 +705,7 @@ export default function Musica() {
                   color: '#94a3b8'
                 }}
               >
-                Escribe el nombre de una canción o artista para buscar.
+                Escribe el nombre de una canción o artista y asegúrate de tener tu miniservidor activo.
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -817,6 +835,7 @@ export default function Musica() {
                   const esEsta = cancionActual?.id === cancion.id
                   const estaSonando = esEsta && reproduciendo
                   const estaGuardadaOffline = idsOfflineSet.has(cancion.id)
+                  const puedeBorrar = usuario && (!cancion.subido_por || cancion.subido_por === usuario.id)
                   const bloqueadaPorLimite =
                     !usuario &&
                     pestana !== 'offline' &&
@@ -828,12 +847,8 @@ export default function Musica() {
                     <div
                       key={cancion.id}
                       style={{
-                        background: esEsta
-                          ? 'rgba(6, 182, 212, 0.08)'
-                          : '#0f1523',
-                        border: esEsta
-                          ? '1px solid rgba(6, 182, 212, 0.45)'
-                          : '1px solid #1e293b',
+                        background: esEsta ? 'rgba(6, 182, 212, 0.08)' : '#0f1523',
+                        border: esEsta ? '1px solid rgba(6, 182, 212, 0.45)' : '1px solid #1e293b',
                         borderRadius: 14,
                         padding: '12px 16px',
                         display: 'flex',
@@ -843,20 +858,10 @@ export default function Musica() {
                         flexWrap: 'wrap'
                       }}
                     >
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 12,
-                          flex: 1,
-                          minWidth: 200
-                        }}
-                      >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 200 }}>
                         <button
                           type="button"
-                          onClick={() =>
-                            handleClickReproducir(cancion, pestana === 'offline')
-                          }
+                          onClick={() => handleClickReproducir(cancion, pestana === 'offline')}
                           style={{
                             width: 42,
                             height: 42,
@@ -883,21 +888,17 @@ export default function Musica() {
                         </button>
 
                         <div>
-                          <p style={{ fontWeight: 700, fontSize: 14.5 }}>
-                            {cancion.titulo}
-                          </p>
+                          <p style={{ fontWeight: 700, fontSize: 14.5 }}>{cancion.titulo}</p>
                           <p style={{ fontSize: 12.5, color: '#94a3b8' }}>
                             {cancion.artista || 'Artista independiente'} ·{' '}
-                            <span style={{ color: '#38bdf8' }}>
-                              {cancion.genero || 'General'}
-                            </span>
+                            <span style={{ color: '#38bdf8' }}>{cancion.genero || 'General'}</span>
                           </p>
                         </div>
                       </div>
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        {pestana === 'catalogo' &&
-                          (estaGuardadaOffline ? (
+                        {pestana === 'catalogo' && (
+                          estaGuardadaOffline ? (
                             <span
                               style={{
                                 display: 'inline-flex',
@@ -933,11 +934,33 @@ export default function Musica() {
                               }}
                             >
                               <Download size={14} />
-                              {guardandoId === cancion.id
-                                ? 'Guardando...'
-                                : 'Guardar sin internet'}
+                              {guardandoId === cancion.id ? 'Guardando...' : 'Guardar sin internet'}
                             </button>
-                          ))}
+                          )
+                        )}
+
+                        {pestana === 'catalogo' && puedeBorrar && (
+                          <button
+                            type="button"
+                            disabled={eliminandoId === cancion.id}
+                            onClick={() => handleEliminarCancionCatalogo(cancion)}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 5,
+                              padding: '7px 10px',
+                              borderRadius: 8,
+                              background: 'rgba(239, 68, 68, 0.12)',
+                              border: '1px solid rgba(239, 68, 68, 0.3)',
+                              color: '#f87171',
+                              fontSize: 12,
+                              fontWeight: 600,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            <Trash2 size={14} /> {eliminandoId === cancion.id ? 'Borrando...' : 'Eliminar'}
+                          </button>
+                        )}
 
                         {pestana === 'offline' && (
                           <button
@@ -997,27 +1020,11 @@ export default function Musica() {
               textAlign: 'center'
             }}
           >
-            <h3
-              style={{
-                fontFamily: 'var(--fuente-display)',
-                fontSize: 20,
-                fontWeight: 800,
-                marginBottom: 8
-              }}
-            >
+            <h3 style={{ fontFamily: 'var(--fuente-display)', fontSize: 20, fontWeight: 800, marginBottom: 8 }}>
               Desbloquea toda la música
             </h3>
-            <p
-              style={{
-                fontSize: 13.5,
-                color: '#cbd5e1',
-                marginBottom: 20,
-                lineHeight: 1.5
-              }}
-            >
-              Ya escuchaste tus {LIMITE_GRATIS_CANCIONES} canciones gratuitas.
-              Crea tu cuenta o inicia sesión para seguir reproduciendo, guardar
-              sin internet y subir música.
+            <p style={{ fontSize: 13.5, color: '#cbd5e1', marginBottom: 20, lineHeight: 1.5 }}>
+              Ya escuchaste tus {LIMITE_GRATIS_CANCIONES} canciones gratuitas. Crea tu cuenta o inicia sesión para seguir reproduciendo, guardar sin internet y subir música.
             </p>
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
               <button
@@ -1053,10 +1060,10 @@ export default function Musica() {
         </div>
       )}
 
-      {/* Modal para subir música a Supabase */}
+      {/* Modal para subir carpeta o archivo individual */}
       {modalSubir && (
         <div
-          onClick={() => setModalSubir(false)}
+          onClick={() => !subiendo && setModalSubir(false)}
           style={{
             position: 'fixed',
             inset: 0,
@@ -1072,145 +1079,159 @@ export default function Musica() {
             onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
-              maxWidth: 460,
+              maxWidth: 480,
               background: '#0f1523',
               border: '1px solid #1e293b',
               borderRadius: 20,
               padding: 24
             }}
           >
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: 16
-              }}
-            >
-              <h3
-                style={{
-                  fontFamily: 'var(--fuente-display)',
-                  fontSize: 18,
-                  fontWeight: 800
-                }}
-              >
-                Subir canción a SuscriTech Música
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <h3 style={{ fontFamily: 'var(--fuente-display)', fontSize: 18, fontWeight: 800 }}>
+                Subir música a SuscriTech Música
               </h3>
               <button
                 type="button"
+                disabled={subiendo}
                 onClick={() => setModalSubir(false)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: '#94a3b8',
-                  cursor: 'pointer'
-                }}
+                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
               >
                 <X size={20} />
               </button>
             </div>
 
-            <form
-              onSubmit={handleSubirCancion}
-              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-            >
-              <div>
-                <label
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 600,
-                    display: 'block',
-                    marginBottom: 4
-                  }}
-                >
-                  Archivo de audio (MP3 / audio) * — autocompleta datos
-                </label>
-                <input
-                  type="file"
-                  accept="audio/*"
-                  onChange={handleSeleccionarAudio}
-                  required
-                />
-              </div>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+              <button
+                type="button"
+                onClick={() => setModoSubida('carpeta')}
+                style={{
+                  flex: 1,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  border: modoSubida === 'carpeta' ? '1.5px solid #06b6d4' : '1px solid #1e293b',
+                  background: modoSubida === 'carpeta' ? 'rgba(6, 182, 212, 0.14)' : '#131b2e',
+                  color: modoSubida === 'carpeta' ? '#38bdf8' : '#94a3b8',
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                <FolderUp size={15} /> Carpeta completa
+              </button>
 
-              <div>
-                <label
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 600,
-                    display: 'block',
-                    marginBottom: 4
-                  }}
-                >
-                  Título *
-                </label>
-                <input
-                  value={titulo}
-                  onChange={(e) => setTitulo(e.target.value)}
-                  placeholder="Ej: Motor y Motivo"
-                  required
-                />
-              </div>
+              <button
+                type="button"
+                onClick={() => setModoSubida('archivo')}
+                style={{
+                  flex: 1,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  border: modoSubida === 'archivo' ? '1.5px solid #7c3aed' : '1px solid #1e293b',
+                  background: modoSubida === 'archivo' ? 'rgba(124, 58, 237, 0.16)' : '#131b2e',
+                  color: modoSubida === 'archivo' ? '#c4b5fd' : '#94a3b8',
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                <FileAudio size={15} /> Una canción
+              </button>
+            </div>
 
+            <form onSubmit={handleSubirCancion} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div>
-                <label
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 600,
-                    display: 'block',
-                    marginBottom: 4
-                  }}
-                >
-                  Artista / Grupo
-                </label>
-                <input
-                  value={artista}
-                  onChange={(e) => setArtista(e.target.value)}
-                  placeholder="Ej: Grupo 5"
-                />
-              </div>
-
-              <div>
-                <label
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 600,
-                    display: 'block',
-                    marginBottom: 4
-                  }}
-                >
-                  Género
+                <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>
+                  Género para {modoSubida === 'carpeta' ? 'todas las canciones de la carpeta' : 'la canción'} *
                 </label>
                 <input
                   value={genero}
                   onChange={(e) => setGenero(e.target.value)}
-                  placeholder="Cumbia, Salsa, Rock..."
+                  placeholder="Ej: Cumbia"
+                  required
                 />
               </div>
 
+              {modoSubida === 'carpeta' ? (
+                <div>
+                  <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>
+                    Seleccionar carpeta de música *
+                  </label>
+                  <input
+                    type="file"
+                    webkitdirectory="true"
+                    directory="true"
+                    multiple
+                    onChange={handleSeleccionarCarpeta}
+                    required
+                  />
+                  {archivosCarpeta.length > 0 && (
+                    <p style={{ fontSize: 12, color: '#38bdf8', marginTop: 6 }}>
+                      {archivosCarpeta.length} archivos de audio detectados. Se asignará el género &ldquo;{genero}&rdquo; a todos.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>
+                      Archivo de audio * (autocompleta título y artista)
+                    </label>
+                    <input
+                      type="file"
+                      accept="audio/*"
+                      onChange={handleSeleccionarArchivo}
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>Título *</label>
+                    <input
+                      value={titulo}
+                      onChange={(e) => setTitulo(e.target.value)}
+                      placeholder="Ej: Motor y Motivo"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>Artista / Grupo</label>
+                    <input
+                      value={artista}
+                      onChange={(e) => setArtista(e.target.value)}
+                      placeholder="Ej: Grupo 5"
+                    />
+                  </div>
+                </>
+              )}
+
               <div>
-                <label
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 600,
-                    display: 'block',
-                    marginBottom: 4
-                  }}
-                >
+                <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>
                   Portada (opcional)
                 </label>
                 <input
                   type="file"
                   accept="image/*"
-                  onChange={(e) =>
-                    setArchivoPortada(e.target.files?.[0] || null)
-                  }
+                  onChange={(e) => setArchivoPortada(e.target.files?.[0] || null)}
                 />
               </div>
+
+              {progresoSubida && (
+                <p style={{ fontSize: 12, color: '#34d399', fontWeight: 600 }}>{progresoSubida}</p>
+              )}
 
               <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
                 <button
                   type="button"
+                  disabled={subiendo}
                   onClick={() => setModalSubir(false)}
                   className="btn-ghost"
                   style={{ flex: 1, justifyContent: 'center' }}
@@ -1223,7 +1244,7 @@ export default function Musica() {
                   className="btn-primary"
                   style={{ flex: 1, justifyContent: 'center' }}
                 >
-                  {subiendo ? 'Subiendo...' : 'Publicar canción'}
+                  {subiendo ? 'Subiendo...' : modoSubida === 'carpeta' ? 'Subir carpeta' : 'Publicar canción'}
                 </button>
               </div>
             </form>
