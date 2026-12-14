@@ -3,7 +3,6 @@ import { ShoppingCart, Plus, Package, X, ShieldCheck, Star } from 'lucide-react'
 import { useCarrito } from '../store'
 import toast from 'react-hot-toast'
 
-// Corrige "1 meses" -> "1 mes" automáticamente
 function normalizarEtiquetaPlan(texto = '') {
   return String(texto).trim().replace(/^1\s+meses$/i, '1 mes')
 }
@@ -12,20 +11,23 @@ export default function ProductoCard({ producto }) {
   const agregar = useCarrito(s => s.agregar)
   const [modalAbierto, setModalAbierto] = useState(false)
 
-  if (Number(producto.stock) <= 0 || !producto.activo) return null
-
   const planes = useMemo(() => {
+    if (!producto) {
+      return [{ duracion: 'Plan Pro', precio: 0 }]
+    }
     if (Array.isArray(producto.planes) && producto.planes.length > 0) {
-      return [...producto.planes]
+      const limpios = [...producto.planes]
         .map(pl => {
-          const raw = pl.duracion || (pl.cantidad ? `${pl.cantidad} ${pl.unidad}` : pl.unidad) || producto.unidad || 'Plan Pro'
+          const raw = pl?.duracion || (pl?.cantidad ? `${pl.cantidad} ${pl.unidad}` : pl?.unidad) || producto.unidad || 'Plan Pro'
           return {
             duracion: normalizarEtiquetaPlan(raw),
-            precio: Number(pl.precio ?? producto.precio ?? 0)
+            precio: Number(pl?.precio ?? producto.precio ?? 0)
           }
         })
         .filter(pl => !isNaN(pl.precio) && pl.precio > 0)
         .sort((a, b) => a.precio - b.precio)
+
+      if (limpios.length > 0) return limpios
     }
     return [{
       duracion: normalizarEtiquetaPlan(producto.unidad || 'Plan Pro'),
@@ -39,17 +41,20 @@ export default function ProductoCard({ producto }) {
     setPlanSeleccionado(planes[0])
   }, [planes])
 
+  if (!producto || Number(producto.stock) <= 0 || !producto.activo) return null
+
   const tieneVariosPlanes = planes.length > 1
   const planMasEconomico = planes[0]
 
   function handleAgregarPlan(plan = planSeleccionado, cerrarModal = false) {
+    const planActivo = plan || planMasEconomico
     const itemCarrito = {
       ...producto,
-      nombre: tieneVariosPlanes ? `${producto.nombre} (${plan.duracion})` : producto.nombre,
-      precio: Number(plan.precio),
-      unidad: plan.duracion,
+      nombre: tieneVariosPlanes ? `${producto.nombre} (${planActivo.duracion})` : producto.nombre,
+      precio: Number(planActivo.precio),
+      unidad: planActivo.duracion,
       pide_correo: producto.pide_correo !== false,
-      cartKey: `${producto.id}_${plan.duracion}`
+      cartKey: `${producto.id}_${planActivo.duracion}`
     }
     agregar(itemCarrito)
     toast.success(`${itemCarrito.nombre} agregado al carrito`, { icon: '🚀' })
@@ -68,7 +73,6 @@ export default function ProductoCard({ producto }) {
 
   return (
     <>
-      {/* Tarjeta de Producto Estilo E-Commerce Limpio */}
       <div
         className="card"
         onClick={() => { setPlanSeleccionado(planes[0]); setModalAbierto(true) }}
@@ -177,7 +181,6 @@ export default function ProductoCard({ producto }) {
         </div>
       </div>
 
-      {/* Modal de Selección de Planes con Tipografía Limpia y Moderna */}
       {modalAbierto && (
         <div
           onClick={() => setModalAbierto(false)}
@@ -198,7 +201,6 @@ export default function ProductoCard({ producto }) {
               boxShadow: '0 24px 60px rgba(0, 0, 0, 0.65)'
             }}>
 
-            {/* Imagen Superior */}
             <div style={{ position: 'relative', background: '#05070e', borderRadius: '22px 22px 0 0', overflow: 'hidden', aspectRatio: '4/3' }}>
               {producto.imagen_url ? (
                 <img src={producto.imagen_url} alt={producto.nombre} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
@@ -241,7 +243,6 @@ export default function ProductoCard({ producto }) {
                 </p>
               )}
 
-              {/* Selector de Planes */}
               <div style={{ marginBottom: 18 }}>
                 <label style={{ fontSize: 12.5, fontWeight: 700, color: '#e2e8f0', display: 'block', marginBottom: 10 }}>
                   {tieneVariosPlanes ? '⚡ Elige el plan que deseas adquirir:' : '⚡ Plan disponible:'}
