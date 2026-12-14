@@ -17,43 +17,70 @@ export default function Inicio() {
   const [paginaActual, setPaginaActual] = useState(1)
   const [itemsPorPagina, setItemsPorPagina] = useState(50)
 
+  async function cargar() {
+    setCargando(true)
+    try {
+      const [{ data: cats, error: errCats }, { data: prods, error: errProds }] = await Promise.all([
+        supabase.from('categorias').select('*').eq('activo', true).order('orden'),
+        supabase.from('productos').select('*').eq('activo', true).gt('stock', 0).order('nombre'),
+      ])
+      if (errCats) console.error('Error categorías:', errCats)
+      if (errProds) console.error('Error productos:', errProds)
+
+      setCategorias(Array.isArray(cats) ? cats.filter(c => c && c.tienda !== 'richard') : [])
+      setProductos(Array.isArray(prods) ? prods.filter(p => p && p.tienda !== 'richard' && Number(p.stock) > 0) : [])
+    } catch (err) {
+      console.error('Error cargando catálogo:', err)
+      setCategorias([])
+      setProductos([])
+    } finally {
+      setCargando(false)
+    }
+  }
+
   useEffect(() => {
     setPaginaActual(1)
     setBusqueda('')
     cargar()
 
-    const canal = supabase
-      .channel('cambios-suscritech')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'productos' }, () => cargar())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'categorias' }, () => cargar())
-      .subscribe()
+    let canal = null
+    try {
+      canal = supabase
+        .channel('cambios-suscritech')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'productos' }, () => { cargar() })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'categorias' }, () => { cargar() })
+        .subscribe()
+    } catch (err) {
+      console.error('Error realtime:', err)
+    }
 
-    return () => supabase.removeChannel(canal)
+    return () => {
+      if (canal) {
+        try { supabase.removeChannel(canal) } catch (_) {}
+      }
+    }
   }, [])
 
-  async function cargar() {
-    setCargando(true)
-    const [{ data: cats }, { data: prods }] = await Promise.all([
-      supabase.from('categorias').select('*').eq('activo', true).order('orden'),
-      supabase.from('productos').select('*').eq('activo', true).gt('stock', 0).order('nombre'),
-    ])
-    setCategorias((cats || []).filter(c => c.tienda !== 'richard'))
-    setProductos((prods || []).filter(p => p.tienda !== 'richard' && Number(p.stock) > 0))
-    setCargando(false)
-  }
-
   function handleBuscar(val) {
-    setBusqueda(val)
+    const texto = String(val || '')
+    setBusqueda(texto)
     setPaginaActual(1)
-    if (val.trim().length < 2) { setSugerencias([]); setMostrarSugerencias(false); return }
-    const filtrados = productos.filter(p => p.nombre.toLowerCase().includes(val.toLowerCase())).slice(0, 6)
+    if (texto.trim().length < 2) {
+      setSugerencias([])
+      setMostrarSugerencias(false)
+      return
+    }
+    const filtrados = productos
+      .filter(p => String(p?.nombre || '').toLowerCase().includes(texto.toLowerCase()))
+      .slice(0, 6)
     setSugerencias(filtrados)
     setMostrarSugerencias(true)
   }
 
+  const listaSegura = Array.isArray(productos) ? productos : []
   const productosFiltrados = busqueda.trim().length > 1
-    ? productos.filter(p => p.nombre.toLowerCase().includes(busqueda.toLowerCase()))
-    : productos
+    ? listaSegura.filter(p => String(p?.nombre || '').toLowerCase().includes(busqueda.toLowerCase()))
+    : listaSegura
 
   const limiteValido = Math.max(1, Number(itemsPorPagina) || 50)
   const productosPaginados = productosFiltrados.slice(
@@ -75,7 +102,6 @@ export default function Inicio() {
     }}>
       <Navbar onBuscar={handleBuscar} />
 
-      {/* Sugerencias de búsqueda */}
       {mostrarSugerencias && sugerencias.length > 0 && (
         <div style={{
           position: 'fixed', top: 72, left: '50%', transform: 'translateX(-50%)', width: '90%', maxWidth: 500,
@@ -83,17 +109,20 @@ export default function Inicio() {
           color: '#fff',
           borderRadius: 14, border: '1px solid #1e293b', boxShadow: '0 16px 40px rgba(0,0,0,0.45)', zIndex: 200, overflow: 'hidden'
         }}>
-          {sugerencias.map(p => (
-            <button key={p.id} onClick={() => { setBusqueda(p.nombre); setMostrarSugerencias(false) }}
+          {sugerencias.map((p, i) => (
+            <button
+              key={p?.id || i}
+              type="button"
+              onClick={() => { setBusqueda(String(p?.nombre || '')); setMostrarSugerencias(false) }}
               style={{ width: '100%', padding: '10px 16px', display: 'flex', alignItems: 'center', gap: 12, background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', borderBottom: '1px solid #1e293b', color: 'inherit' }}>
-              {p.imagen_url
-                ? <img src={p.imagen_url} alt={p.nombre} style={{ width: 38, height: 38, borderRadius: 8, objectFit: 'cover' }} />
+              {p?.imagen_url
+                ? <img src={p.imagen_url} alt={String(p?.nombre || 'Servicio')} style={{ width: 38, height: 38, borderRadius: 8, objectFit: 'cover' }} />
                 : <div style={{ width: 38, height: 38, borderRadius: 8, background: '#1e293b', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Package size={16} color="#94a3b8" /></div>
               }
               <div>
-                <p style={{ fontSize: 13.5, fontWeight: 600 }}>{p.nombre}</p>
+                <p style={{ fontSize: 13.5, fontWeight: 600 }}>{p?.nombre || 'Servicio'}</p>
                 <p style={{ fontSize: 12, color: '#38bdf8', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-                  Desde S/ {Number(p.precio).toFixed(2)}
+                  Desde S/ {Number(p?.precio || 0).toFixed(2)}
                 </p>
               </div>
             </button>
@@ -104,7 +133,6 @@ export default function Inicio() {
       <div onClick={() => setMostrarSugerencias(false)}>
         <div className="page-wrap" style={{ padding: '32px 16px' }}>
 
-          {/* HERO BANNER ESTILO KASSOW ROBOTS / EONIX */}
           {!busqueda && (
             <div style={{
               background: 'linear-gradient(135deg, #0d1220 0%, #17153b 55%, #0b253a 100%)',
@@ -117,7 +145,6 @@ export default function Inicio() {
               boxShadow: '0 24px 60px rgba(0, 0, 0, 0.45)',
               border: '1px solid rgba(124, 58, 237, 0.35)'
             }}>
-              {/* Luces ambientales decorativas */}
               <div style={{ position: 'absolute', right: -60, top: -60, width: 280, height: 280, borderRadius: '50%', background: 'radial-gradient(circle, rgba(6, 182, 212, 0.28), transparent 70%)', pointerEvents: 'none' }} />
               <div style={{ position: 'absolute', left: '40%', bottom: -90, width: 260, height: 260, borderRadius: '50%', background: 'radial-gradient(circle, rgba(124, 58, 237, 0.25), transparent 70%)', pointerEvents: 'none' }} />
 
@@ -182,7 +209,6 @@ export default function Inicio() {
             </div>
           )}
 
-          {/* Categorías */}
           {!busqueda && categorias.length > 0 && (
             <section style={{ marginBottom: 42 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
@@ -195,8 +221,8 @@ export default function Inicio() {
               </div>
               {cargando ? <div className="spinner" /> : (
                 <div className="grid-categorias" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 14 }}>
-                  {categorias.map(cat => (
-                    <Link key={cat.id} to={`/categoria/${cat.id}`}
+                  {categorias.map((cat, idx) => (
+                    <Link key={cat?.id || idx} to={`/categoria/${cat?.id || ''}`}
                       style={{
                         display: 'flex', flexDirection: 'column', alignItems: 'center',
                         background: '#0f1523',
@@ -205,16 +231,16 @@ export default function Inicio() {
                         overflow: 'hidden', transition: 'all 0.2s ease', textAlign: 'center', textDecoration: 'none'
                       }}>
                       <div style={{ width: '100%', aspectRatio: '16/10', background: 'rgba(124, 58, 237, 0.1)', overflow: 'hidden' }}>
-                        {cat.imagen_url
-                          ? <img src={cat.imagen_url} alt={cat.nombre} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        {cat?.imagen_url
+                          ? <img src={cat.imagen_url} alt={String(cat?.nombre || 'Categoría')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                           : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                               <Package size={32} color="#06b6d4" />
                             </div>
                         }
                       </div>
                       <div style={{ padding: '12px 10px' }}>
-                        <p style={{ fontSize: 13.5, fontWeight: 700, color: '#f8fafc' }}>{cat.nombre}</p>
-                        {cat.descripcion && <p style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 2 }}>{cat.descripcion}</p>}
+                        <p style={{ fontSize: 13.5, fontWeight: 700, color: '#f8fafc' }}>{cat?.nombre || 'Categoría'}</p>
+                        {cat?.descripcion && <p style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 2 }}>{cat.descripcion}</p>}
                       </div>
                     </Link>
                   ))}
@@ -223,7 +249,6 @@ export default function Inicio() {
             </section>
           )}
 
-          {/* Catálogo de Servicios estilo Falabella + Dark Tech */}
           <section>
             <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: 20, flexWrap: 'wrap', gap: 10 }}>
               <div>
@@ -252,7 +277,7 @@ export default function Inicio() {
             ) : (
               <>
                 <div className="grid-productos" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 16 }}>
-                  {productosPaginados.map(p => <ProductoCard key={p.id} producto={p} />)}
+                  {productosPaginados.map((p, idx) => <ProductoCard key={p?.id || idx} producto={p} />)}
                 </div>
 
                 <Paginador
@@ -269,7 +294,6 @@ export default function Inicio() {
         </div>
       </div>
 
-      {/* Footer SuscriTech Global */}
       <footer style={{ background: '#04060b', color: 'white', marginTop: 64, borderTop: '1px solid #1e293b' }}>
         <div className="page-wrap" style={{ padding: '44px 16px 24px' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 32, marginBottom: 32 }}>
