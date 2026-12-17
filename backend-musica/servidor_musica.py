@@ -136,3 +136,23 @@ def descargar_mp3(id: str = Query(..., min_length=1), background_tasks: Backgrou
     except Exception as exc:
         shutil.rmtree(temp_dir, ignore_errors=True)
         raise HTTPException(status_code=500, detail=str(exc))
+
+ydl_opts = {
+    "format": "bestaudio/best",
+    "outtmpl": out_tmpl,
+    "quiet": True,
+    "no_warnings": True,
+    "noplaylist": True,
+    "extractor_args": {
+        "youtube": {
+            "player_client": ["android", "tv_embedded", "web"]
+        }
+    },
+    "postprocessors": [
+        {
+            "key": "FFmpegExtractAudio",
+            "preferredcodec": "mp3",
+            "preferredquality": "128",
+        }
+    ],
+}
