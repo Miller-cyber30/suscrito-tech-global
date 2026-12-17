@@ -20,7 +20,9 @@ import {
   ListMusic,
   ListPlus,
   Clock,
-  Plus
+  Plus,
+  Library,
+  Disc3
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { supabase } from '../lib/supabase'
@@ -88,6 +90,18 @@ function guardarRecientesLocal(lista) {
   } catch (_) {}
 }
 
+function resetearElementosAudioAlInicio() {
+  try {
+    const audios = document.querySelectorAll('audio')
+    audios.forEach((el) => {
+      try {
+        el.pause()
+        el.currentTime = 0
+      } catch (_) {}
+    })
+  } catch (_) {}
+}
+
 export default function Musica() {
   const { usuario } = useAuth()
   const {
@@ -113,8 +127,8 @@ export default function Musica() {
   const [cargando, setCargando] = useState(true)
   const [pestana, setPestana] = useState('catalogo') // 'catalogo' | 'recientes' | 'favoritos' | 'playlists' | 'offline'
   const [busqueda, setBusqueda] = useState('')
-  const [resultadosYt, setResultadosYt] = useState([])
-  const [buscandoYt, setBuscandoYt] = useState(false)
+  const [resultadosExternos, setResultadosExternos] = useState([])
+  const [buscandoExternos, setBuscandoExternos] = useState(false)
   const [preparandoId, setPreparandoId] = useState(null)
 
   const [guardandoId, setGuardandoId] = useState(null)
@@ -131,7 +145,7 @@ export default function Musica() {
 
   // Modal subir canción (uno o carpeta completa)
   const [modalSubir, setModalSubir] = useState(false)
-  const [modoSubida, setModoSubida] = useState('carpeta') // 'carpeta' | 'archivo'
+  const [modoSubida, setModoSubida] = useState('carpeta')
   const [titulo, setTitulo] = useState('')
   const [artista, setArtista] = useState('')
   const [genero, setGenero] = useState('Cumbia')
@@ -258,58 +272,62 @@ export default function Musica() {
     )
   }, [canciones, busqueda])
 
-  async function buscarEnServidorYt(texto) {
+  async function buscarExternos(texto) {
     const limpio = String(texto || '').trim()
     if (!limpio || !navigator.onLine) return
-    setBuscandoYt(true)
+    setBuscandoExternos(true)
     try {
       const base = API_MUSICA_URL.replace(/\/$/, '')
       const resp = await fetch(`${base}/api/buscar?q=${encodeURIComponent(limpio)}`)
-      if (!resp.ok) throw new Error('No se pudo consultar el servidor de búsqueda')
+      if (!resp.ok) throw new Error('No se pudo consultar el servidor')
       const data = await resp.json()
       const items = Array.isArray(data?.resultados) ? data.resultados : []
 
-      const existentesTitulos = new Set(
-        canciones.map((c) => `${String(c.titulo || '').toLowerCase()}|${String(c.artista || '').toLowerCase()}`)
+      const existentes = new Set(
+        canciones.map(
+          (c) =>
+            `${String(c.titulo || '').toLowerCase()}|${String(c.artista || '').toLowerCase()}`
+        )
       )
 
       const mapeados = items
         .map((r) => ({
-          id: `yt_${r.id}`,
-          ytId: r.id,
-          esExternoYt: true,
+          id: `ext_${r.id}`,
+          extId: r.id,
+          esExterno: true,
           titulo: r.titulo || 'Sin título',
-          artista: r.canal || r.artista || 'YouTube',
-          genero: 'YouTube',
+          artista: r.canal || r.artista || 'Artista independiente',
+          genero: 'General',
           portada_url: r.thumbnail || null,
           audio_url: null,
-          descargar_url: `${base}/api/descargar-mp3?id=${encodeURIComponent(r.id)}`
+          descargar_url: `${base}/api/descargar-mp3?id=${encodeURIComponent(r.id)}`,
+          stream_url: `${base}/api/stream?id=${encodeURIComponent(r.id)}`
         }))
         .filter((item) => {
           const clave = `${item.titulo.toLowerCase()}|${item.artista.toLowerCase()}`
-          return !existentesTitulos.has(clave)
+          return !existentes.has(clave)
         })
 
-      setResultadosYt(mapeados)
+      setResultadosExternos(mapeados)
     } catch (err) {
-      toast.error('Error al buscar en YouTube: ' + (err?.message || 'Error'))
+      toast.error('Error al buscar: ' + (err?.message || 'Revisa el servidor'))
     } finally {
-      setBuscandoYt(false)
+      setBuscandoExternos(false)
     }
   }
 
-  async function handleSubmitBuscadorGlobal(e) {
+  async function handleSubmitBuscador(e) {
     e.preventDefault()
     if (!busqueda.trim()) {
-      setResultadosYt([])
+      setResultadosExternos([])
       return
     }
     setPestana('catalogo')
-    await buscarEnServidorYt(busqueda.trim())
+    await buscarExternos(busqueda.trim())
   }
 
   async function cachearMp3EnSupabase(blob, cancionMeta) {
-    if (!usuario?.id || !blob) return null
+    if (!usuario?.id || !blob || blob.size < 1024) return null
     const timestamp = Date.now()
     const limpio = String(cancionMeta.titulo || 'pista')
       .normalize('NFD')
@@ -333,7 +351,7 @@ export default function Musica() {
       .from('canciones')
       .insert({
         titulo: cancionMeta.titulo,
-        artista: cancionMeta.artista || 'YouTube',
+        artista: cancionMeta.artista || 'Artista independiente',
         genero: cancionMeta.genero || 'General',
         portada_url: cancionMeta.portada_url || null,
         audio_url: audioUrlPublica,
@@ -358,23 +376,29 @@ export default function Musica() {
       return
     }
 
-    // Si es un resultado externo de YouTube, descargamos MP3 y lo reproducimos al instante
-    if (cancion.esExternoYt && !cancion.audio_url) {
+    // Siempre iniciamos desde el segundo 0 al cambiar de canción
+    resetearElementosAudioAlInicio()
+
+    if (cancion.esExterno && !cancion.audio_url) {
       if (!cancion.descargar_url) return
       setPreparandoId(cancion.id)
       try {
         const resp = await fetch(cancion.descargar_url)
-        if (!resp.ok) throw new Error('No se pudo convertir el audio a MP3')
+        if (!resp.ok) {
+          throw new Error('No se pudo generar el MP3 desde el servidor')
+        }
         const blob = await resp.blob()
+        if (!blob || blob.size < 1024) {
+          throw new Error('El archivo de audio recibido está vacío')
+        }
         const urlBlob = URL.createObjectURL(blob)
 
         let cancionFinal = {
           ...cancion,
           audio_url: urlBlob,
-          esExternoYt: false
+          esExterno: false
         }
 
-        // Si el usuario tiene sesión, la guardamos en Supabase para todos los usuarios
         if (usuario?.id) {
           const guardada = await cachearMp3EnSupabase(blob, cancion)
           if (guardada) {
@@ -384,7 +408,7 @@ export default function Musica() {
               urlSupabase: guardada.audio_url
             }
             setCanciones((prev) => [guardada, ...prev])
-            setResultadosYt((prev) => prev.filter((r) => r.id !== cancion.id))
+            setResultadosExternos((prev) => prev.filter((r) => r.id !== cancion.id))
           }
         }
 
@@ -393,7 +417,7 @@ export default function Musica() {
         )
 
         const permitida = reproducirCancion(
-          { ...cancionFinal, esOffline: false },
+          { ...cancionFinal, esOffline: false, currentTime: 0 },
           {
             usuarioLogueado: Boolean(usuario),
             esOffline: false,
@@ -411,7 +435,7 @@ export default function Musica() {
 
         registrarReciente(cancionFinal)
       } catch (err) {
-        toast.error('No se pudo preparar el MP3: ' + (err?.message || 'Error'))
+        toast.error('No se pudo reproducir: ' + (err?.message || 'Error al convertir MP3'))
       } finally {
         setPreparandoId(null)
       }
@@ -425,7 +449,7 @@ export default function Musica() {
         : catalogoFiltrado.map((item) => ({ ...item, esOffline: false })))
 
     const permitida = reproducirCancion(
-      { ...cancion, esOffline },
+      { ...cancion, esOffline, currentTime: 0 },
       {
         usuarioLogueado: Boolean(usuario),
         esOffline,
@@ -525,6 +549,11 @@ export default function Musica() {
       setMostrarModalLogin(true)
       return
     }
+    const yaEsta = (playlistCancionesMap[playlistId] || []).includes(cancionId)
+    if (yaEsta) {
+      toast('Esta canción ya está en esa playlist', { icon: 'ℹ️' })
+      return
+    }
     try {
       const { error } = await supabase.from('playlist_canciones').insert({
         playlist_id: playlistId,
@@ -550,7 +579,7 @@ export default function Musica() {
     setGuardandoId(cancion.id)
     try {
       let objetivo = cancion
-      if (cancion.esExternoYt && cancion.descargar_url) {
+      if (cancion.esExterno && cancion.descargar_url) {
         const resp = await fetch(cancion.descargar_url)
         if (!resp.ok) throw new Error('No se pudo descargar MP3')
         const blob = await resp.blob()
@@ -775,6 +804,13 @@ export default function Musica() {
     busqueda
   ])
 
+  const playlistsConCancionActual = useMemo(() => {
+    if (!cancionParaPlaylist?.id) return []
+    return playlists.filter((pl) =>
+      (playlistCancionesMap[pl.id] || []).includes(cancionParaPlaylist.id)
+    )
+  }, [cancionParaPlaylist, playlists, playlistCancionesMap])
+
   const restantesGratis = Math.max(0, LIMITE_GRATIS_CANCIONES - escuchadasGratisIds.length)
 
   function renderFilaCancion(cancion, colaOrigen, esOffline = false) {
@@ -784,7 +820,7 @@ export default function Musica() {
     const estaGuardadaOffline = idsOfflineSet.has(cancion.id)
     const esFav = idsFavoritosSet.has(cancion.id)
     const puedeBorrar =
-      !cancion.esExternoYt &&
+      !cancion.esExterno &&
       usuario &&
       (!cancion.subido_por || cancion.subido_por === usuario.id)
 
@@ -800,12 +836,12 @@ export default function Musica() {
         key={`${cancion.id}_${esOffline ? 'off' : 'on'}`}
         style={{
           position: 'relative',
-          background: esEsta ? 'rgba(6, 182, 212, 0.08)' : '#0f1523',
+          background: esEsta ? 'rgba(6, 182, 212, 0.1)' : '#0f1523',
           border: esEsta
             ? '1px solid rgba(6, 182, 212, 0.45)'
             : '1px solid #1e293b',
-          borderRadius: 14,
-          padding: '12px 16px',
+          borderRadius: 12,
+          padding: '10px 14px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -826,8 +862,8 @@ export default function Musica() {
             disabled={estaPreparando}
             onClick={() => handleClickReproducir(cancion, esOffline, colaOrigen)}
             style={{
-              width: 42,
-              height: 42,
+              width: 40,
+              height: 40,
               borderRadius: '50%',
               border: 'none',
               background: bloqueadaPorLimite
@@ -842,21 +878,52 @@ export default function Musica() {
             }}
           >
             {bloqueadaPorLimite ? (
-              <Lock size={16} color="#94a3b8" />
+              <Lock size={15} color="#94a3b8" />
             ) : estaPreparando ? (
               <span style={{ fontSize: 10, fontWeight: 800 }}>MP3</span>
             ) : estaSonando ? (
-              <Pause size={17} />
+              <Pause size={16} />
             ) : (
-              <Play size={17} style={{ marginLeft: 2 }} />
+              <Play size={16} style={{ marginLeft: 2 }} />
             )}
           </button>
+
+          {cancion.portada_url ? (
+            <img
+              src={cancion.portada_url}
+              alt={cancion.titulo}
+              style={{
+                width: 42,
+                height: 42,
+                borderRadius: 8,
+                objectFit: 'cover',
+                flexShrink: 0,
+                border: '1px solid #1e293b'
+              }}
+            />
+          ) : (
+            <div
+              style={{
+                width: 42,
+                height: 42,
+                borderRadius: 8,
+                background: 'rgba(124, 58, 237, 0.16)',
+                border: '1px solid #1e293b',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0
+              }}
+            >
+              <Disc3 size={18} color="#38bdf8" />
+            </div>
+          )}
 
           <div style={{ minWidth: 0 }}>
             <p
               style={{
                 fontWeight: 700,
-                fontSize: 14.5,
+                fontSize: 14,
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis'
@@ -866,7 +933,7 @@ export default function Musica() {
             </p>
             <p
               style={{
-                fontSize: 12.5,
+                fontSize: 12,
                 color: '#94a3b8',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
@@ -875,7 +942,7 @@ export default function Musica() {
             >
               {cancion.artista || 'Artista independiente'} ·{' '}
               <span style={{ color: '#38bdf8' }}>
-                {cancion.esExternoYt ? 'MP3 al dar Play' : cancion.genero || 'General'}
+                {cancion.esExterno ? 'Listo para MP3' : cancion.genero || 'General'}
               </span>
             </p>
           </div>
@@ -888,10 +955,10 @@ export default function Musica() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 4,
-                fontSize: 11.5,
+                fontSize: 11,
                 fontWeight: 700,
                 color: '#34d399',
-                padding: '5px 8px',
+                padding: '4px 8px',
                 borderRadius: 8,
                 background: 'rgba(16, 185, 129, 0.12)'
               }}
@@ -902,9 +969,10 @@ export default function Musica() {
 
           <button
             type="button"
-            onClick={() =>
+            onClick={(e) => {
+              e.stopPropagation()
               setMenuAbiertoId((prev) => (prev === cancion.id ? null : cancion.id))
-            }
+            }}
             aria-label="Más opciones"
             style={{
               width: 34,
@@ -928,15 +996,15 @@ export default function Musica() {
             onClick={(e) => e.stopPropagation()}
             style={{
               position: 'absolute',
-              right: 16,
-              top: 56,
-              zIndex: 220,
-              width: 220,
+              right: 14,
+              top: 52,
+              zIndex: 240,
+              width: 225,
               background: '#111827',
               border: '1px solid #334155',
               borderRadius: 12,
               padding: 6,
-              boxShadow: '0 14px 30px rgba(0,0,0,0.55)',
+              boxShadow: '0 14px 30px rgba(0,0,0,0.6)',
               display: 'flex',
               flexDirection: 'column',
               gap: 2
@@ -962,7 +1030,7 @@ export default function Musica() {
               <ListPlus size={15} color="#38bdf8" /> Agregar a la cola
             </button>
 
-            {!cancion.esExternoYt && (
+            {!cancion.esExterno && (
               <>
                 <button
                   type="button"
@@ -1106,21 +1174,21 @@ export default function Musica() {
         paddingBottom: 120
       }}
     >
-      {/* Barra superior con logo + buscador grande + subir música */}
+      {/* Barra superior estilo Spotify con colores SuscriTech */}
       <header
         style={{
           position: 'sticky',
           top: 0,
           zIndex: 100,
-          background: 'rgba(7, 10, 18, 0.92)',
+          background: 'rgba(7, 10, 18, 0.94)',
           backdropFilter: 'blur(14px)',
           borderBottom: '1px solid #1e293b',
-          padding: '12px 16px'
+          padding: '10px 16px'
         }}
       >
         <div
           style={{
-            maxWidth: 1180,
+            maxWidth: 1320,
             margin: '0 auto',
             display: 'flex',
             alignItems: 'center',
@@ -1165,10 +1233,10 @@ export default function Musica() {
           </div>
 
           <form
-            onSubmit={handleSubmitBuscadorGlobal}
+            onSubmit={handleSubmitBuscador}
             style={{
               flex: '1 1 320px',
-              maxWidth: 520,
+              maxWidth: 540,
               display: 'flex',
               alignItems: 'center',
               gap: 8
@@ -1179,7 +1247,7 @@ export default function Musica() {
                 size={16}
                 style={{
                   position: 'absolute',
-                  left: 13,
+                  left: 14,
                   top: '50%',
                   transform: 'translateY(-50%)',
                   color: '#94a3b8'
@@ -1188,10 +1256,10 @@ export default function Musica() {
               <input
                 value={busqueda}
                 onChange={(e) => setBusqueda(e.target.value)}
-                placeholder="¿Qué quieres escuchar hoy? (canción, artista o género)"
+                placeholder="¿Qué quieres reproducir? (canción, artista o género)"
                 style={{
                   width: '100%',
-                  padding: '10px 34px 10px 38px',
+                  padding: '10px 34px 10px 40px',
                   borderRadius: 999,
                   background: '#0f1523',
                   border: '1px solid #273549',
@@ -1204,7 +1272,7 @@ export default function Musica() {
                   type="button"
                   onClick={() => {
                     setBusqueda('')
-                    setResultadosYt([])
+                    setResultadosExternos([])
                   }}
                   style={{
                     position: 'absolute',
@@ -1224,20 +1292,20 @@ export default function Musica() {
 
             <button
               type="submit"
-              disabled={buscandoYt}
+              disabled={buscandoExternos}
               style={{
                 padding: '10px 16px',
                 borderRadius: 999,
-                background: '#131b2e',
-                border: '1px solid #334155',
-                color: '#38bdf8',
+                background: 'linear-gradient(135deg, #7c3aed, #06b6d4)',
+                border: 'none',
+                color: '#fff',
                 fontSize: 12.5,
                 fontWeight: 700,
                 cursor: 'pointer',
                 whiteSpace: 'nowrap'
               }}
             >
-              {buscandoYt ? 'Buscando...' : 'Buscar'}
+              {buscandoExternos ? 'Buscando...' : 'Buscar'}
             </button>
           </form>
 
@@ -1276,9 +1344,9 @@ export default function Musica() {
                 gap: 6,
                 padding: '8px 14px',
                 borderRadius: 999,
-                background: 'linear-gradient(135deg, #7c3aed, #06b6d4)',
-                border: 'none',
-                color: '#fff',
+                background: '#131b2e',
+                border: '1px solid #334155',
+                color: '#38bdf8',
                 fontSize: 12.5,
                 fontWeight: 700,
                 cursor: 'pointer'
@@ -1311,246 +1379,358 @@ export default function Musica() {
         </div>
       </header>
 
-      <div style={{ maxWidth: 1180, margin: '0 auto', padding: '22px 16px' }}>
-        {!usuario && (
+      {/* Layout estilo Spotify: panel lateral de biblioteca + área principal */}
+      <div
+        style={{
+          maxWidth: 1320,
+          margin: '0 auto',
+          padding: '18px 16px',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+          gap: 18,
+          alignItems: 'start'
+        }}
+      >
+        {/* Columna izquierda: Tu biblioteca */}
+        <aside
+          style={{
+            background: '#0f1523',
+            border: '1px solid #1e293b',
+            borderRadius: 16,
+            padding: 14,
+            maxWidth: 320
+          }}
+        >
           <div
             style={{
-              background:
-                'linear-gradient(135deg, rgba(124, 58, 237, 0.18), rgba(6, 182, 212, 0.14))',
-              border: '1px solid rgba(56, 189, 248, 0.3)',
-              borderRadius: 16,
-              padding: '14px 18px',
-              marginBottom: 18,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              gap: 12,
-              flexWrap: 'wrap'
+              marginBottom: 12
             }}
           >
-            <div>
-              <p style={{ fontWeight: 700, fontSize: 14 }}>
-                Prueba gratuita: te quedan <b>{restantesGratis}</b> de{' '}
-                <b>{LIMITE_GRATIS_CANCIONES}</b> canciones gratis
-              </p>
-              <p style={{ fontSize: 12.5, color: '#cbd5e1', marginTop: 2 }}>
-                Crea una cuenta gratis para crear playlists, guardar favoritos, subir música y compartir MP3 en caché.
-              </p>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Library size={18} color="#06b6d4" />
+              <span style={{ fontWeight: 800, fontSize: 14 }}>Tu biblioteca</span>
             </div>
-            <Link
-              to="/login"
+            <button
+              type="button"
+              onClick={() => {
+                if (!usuario) {
+                  setMostrarModalLogin(true)
+                  return
+                }
+                setPestana('playlists')
+              }}
               style={{
-                padding: '9px 16px',
-                borderRadius: 10,
-                background: '#06b6d4',
-                color: '#070a12',
-                fontWeight: 800,
-                fontSize: 12.5,
-                textDecoration: 'none'
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                padding: '5px 10px',
+                borderRadius: 999,
+                background: '#131b2e',
+                border: '1px solid #273549',
+                color: '#e2e8f0',
+                fontSize: 11.5,
+                fontWeight: 700,
+                cursor: 'pointer'
               }}
             >
-              Crear cuenta
-            </Link>
+              <Plus size={13} /> Crear
+            </button>
           </div>
-        )}
 
-        {/* Navegación estilo Spotify */}
-        <div style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap' }}>
-          {[
-            { id: 'catalogo', label: `Catálogo (${canciones.length})` },
-            { id: 'recientes', label: `Recién escuchadas (${recientesLista.length})` },
-            { id: 'favoritos', label: `Favoritos (${cancionesFavoritas.length})` },
-            { id: 'playlists', label: `Playlists (${playlists.length})` },
-            { id: 'offline', label: `Sin internet (${offlineLista.length})` }
-          ].map((tab) => {
-            const activa = pestana === tab.id
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setPestana(tab.id)}
-                style={{
-                  padding: '9px 15px',
-                  borderRadius: 999,
-                  border: activa ? '1.5px solid #06b6d4' : '1px solid #1e293b',
-                  background: activa ? 'rgba(6, 182, 212, 0.15)' : '#0f1523',
-                  color: activa ? '#38bdf8' : '#94a3b8',
-                  fontWeight: 700,
-                  fontSize: 12.5,
-                  cursor: 'pointer'
-                }}
-              >
-                {tab.label}
-              </button>
-            )
-          })}
-        </div>
-
-        {/* Selector y creador de playlists cuando se abre la pestaña Playlists */}
-        {pestana === 'playlists' && (
-          <div
-            style={{
-              background: '#0f1523',
-              border: '1px solid #1e293b',
-              borderRadius: 16,
-              padding: 16,
-              marginBottom: 18
-            }}
-          >
-            <form
-              onSubmit={handleCrearPlaylist}
-              style={{ display: 'flex', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}
-            >
-              <input
-                value={nombreNuevaPlaylist}
-                onChange={(e) => setNombreNuevaPlaylist(e.target.value)}
-                placeholder="Nombre de tu nueva playlist (ej: Cumbia para viajar)..."
-                style={{
-                  flex: 1,
-                  minWidth: 200,
-                  padding: '9px 13px',
-                  borderRadius: 10,
-                  background: '#070a12',
-                  border: '1px solid #1e293b',
-                  color: '#f8fafc',
-                  fontSize: 13
-                }}
-              />
-              <button
-                type="submit"
-                disabled={creandoPlaylist}
-                className="btn-primary"
-                style={{ padding: '9px 14px', borderRadius: 10, fontSize: 12.5 }}
-              >
-                <Plus size={15} /> {creandoPlaylist ? 'Creando...' : 'Crear playlist'}
-              </button>
-            </form>
-
-            {playlists.length > 0 && (
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {playlists.map((pl) => (
-                  <button
-                    key={pl.id}
-                    type="button"
-                    onClick={() => setPlaylistActivaId(pl.id)}
-                    style={{
-                      padding: '7px 13px',
-                      borderRadius: 10,
-                      border:
-                        playlistActivaId === pl.id
-                          ? '1.5px solid #a78bfa'
-                          : '1px solid #1e293b',
-                      background:
-                        playlistActivaId === pl.id
-                          ? 'rgba(167, 139, 250, 0.16)'
-                          : '#131b2e',
-                      color: playlistActivaId === pl.id ? '#ddd6fe' : '#cbd5e1',
-                      fontSize: 12.5,
-                      fontWeight: 700,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    {pl.nombre} ({(playlistCancionesMap[pl.id] || []).length})
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {cargando ? (
-          <div className="spinner" />
-        ) : (
-          <>
-            {listaVisible.length === 0 ? (
-              <div
-                style={{
-                  background: '#0f1523',
-                  border: '1px solid #1e293b',
-                  borderRadius: 16,
-                  padding: '32px 20px',
-                  textAlign: 'center',
-                  color: '#94a3b8',
-                  marginBottom: 20
-                }}
-              >
-                {pestana === 'recientes'
-                  ? 'Aún no has reproducido canciones recientemente.'
-                  : pestana === 'favoritos'
-                  ? 'Aún no tienes canciones en favoritos.'
-                  : pestana === 'playlists'
-                  ? 'Esta playlist está vacía. Usa los 3 puntitos (⋮) en cualquier canción para agregarla.'
-                  : pestana === 'offline'
-                  ? 'Aún no tienes canciones guardadas sin internet.'
-                  : 'No hay canciones guardadas con ese filtro.'}
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {listaVisible.map((cancion) =>
-                  renderFilaCancion(
-                    cancion,
-                    listaVisible.map((item) => ({
-                      ...item,
-                      esOffline: pestana === 'offline'
-                    })),
-                    pestana === 'offline'
-                  )
-                )}
-              </div>
-            )}
-
-            {/* Resultados externos desde el miniservidor cuando se busca algo nuevo */}
-            {pestana === 'catalogo' && busqueda.trim() && (
-              <div style={{ marginTop: 26 }}>
-                <div
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {[
+              {
+                id: 'catalogo',
+                label: 'Catálogo global',
+                count: canciones.length,
+                icon: <Music size={15} color="#38bdf8" />
+              },
+              {
+                id: 'recientes',
+                label: 'Recién escuchadas',
+                count: recientesLista.length,
+                icon: <Clock size={15} color="#a78bfa" />
+              },
+              {
+                id: 'favoritos',
+                label: 'Tus me gusta',
+                count: cancionesFavoritas.length,
+                icon: <Heart size={15} color="#f43f5e" />
+              },
+              {
+                id: 'playlists',
+                label: 'Playlists',
+                count: playlists.length,
+                icon: <ListMusic size={15} color="#c084fc" />
+              },
+              {
+                id: 'offline',
+                label: 'Sin internet',
+                count: offlineLista.length,
+                icon: <WifiOff size={15} color="#34d399" />
+              }
+            ].map((item) => {
+              const activa = pestana === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setPestana(item.id)}
                   style={{
+                    width: '100%',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    gap: 10,
-                    marginBottom: 12,
-                    flexWrap: 'wrap'
+                    padding: '9px 12px',
+                    borderRadius: 10,
+                    border: activa
+                      ? '1px solid rgba(6, 182, 212, 0.45)'
+                      : '1px solid transparent',
+                    background: activa ? 'rgba(6, 182, 212, 0.14)' : 'transparent',
+                    color: activa ? '#f8fafc' : '#cbd5e1',
+                    fontSize: 13,
+                    fontWeight: activa ? 700 : 500,
+                    cursor: 'pointer'
                   }}
                 >
-                  <h3 style={{ fontSize: 15, fontWeight: 800, color: '#e2e8f0' }}>
-                    Resultados en línea (se convierten a MP3 y se guardan al darle Play)
-                  </h3>
-                  {resultadosYt.length === 0 && !buscandoYt && (
-                    <button
-                      type="button"
-                      onClick={() => buscarEnServidorYt(busqueda)}
-                      style={{
-                        padding: '7px 12px',
-                        borderRadius: 8,
-                        background: '#131b2e',
-                        border: '1px solid #334155',
-                        color: '#38bdf8',
-                        fontSize: 12,
-                        fontWeight: 700,
-                        cursor: 'pointer'
-                      }}
-                    >
-                      Buscar más canciones
-                    </button>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                    {item.icon} {item.label}
+                  </span>
+                  <span style={{ fontSize: 11.5, color: '#94a3b8' }}>{item.count}</span>
+                </button>
+              )
+            })}
+          </div>
+
+          {playlists.length > 0 && (
+            <div
+              style={{
+                marginTop: 14,
+                paddingTop: 12,
+                borderTop: '1px solid #1e293b',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 5
+              }}
+            >
+              <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8' }}>
+                MIS PLAYLISTS
+              </span>
+              {playlists.map((pl) => (
+                <button
+                  key={pl.id}
+                  type="button"
+                  onClick={() => {
+                    setPestana('playlists')
+                    setPlaylistActivaId(pl.id)
+                  }}
+                  style={{
+                    padding: '7px 10px',
+                    borderRadius: 8,
+                    background:
+                      pestana === 'playlists' && playlistActivaId === pl.id
+                        ? 'rgba(167, 139, 250, 0.16)'
+                        : 'transparent',
+                    border: 'none',
+                    color: '#e2e8f0',
+                    fontSize: 12.5,
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    justifyContent: 'space-between'
+                  }}
+                >
+                  <span>{pl.nombre}</span>
+                  <span style={{ color: '#94a3b8', fontSize: 11.5 }}>
+                    {(playlistCancionesMap[pl.id] || []).length}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </aside>
+
+        {/* Columna principal: contenido dinámico */}
+        <main style={{ gridColumn: 'span 3', minWidth: 0 }}>
+          {!usuario && (
+            <div
+              style={{
+                background:
+                  'linear-gradient(135deg, rgba(124, 58, 237, 0.18), rgba(6, 182, 212, 0.14))',
+                border: '1px solid rgba(56, 189, 248, 0.3)',
+                borderRadius: 16,
+                padding: '12px 16px',
+                marginBottom: 16,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap'
+              }}
+            >
+              <div>
+                <p style={{ fontWeight: 700, fontSize: 13.5 }}>
+                  Prueba gratuita: te quedan <b>{restantesGratis}</b> de{' '}
+                  <b>{LIMITE_GRATIS_CANCIONES}</b> canciones gratis
+                </p>
+                <p style={{ fontSize: 12, color: '#cbd5e1', marginTop: 2 }}>
+                  Crea una cuenta gratis para guardar en caché para todos, crear playlists y subir música.
+                </p>
+              </div>
+              <Link
+                to="/login"
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: 10,
+                  background: '#06b6d4',
+                  color: '#070a12',
+                  fontWeight: 800,
+                  fontSize: 12,
+                  textDecoration: 'none'
+                }}
+              >
+                Crear cuenta
+              </Link>
+            </div>
+          )}
+
+          {pestana === 'playlists' && (
+            <div
+              style={{
+                background: '#0f1523',
+                border: '1px solid #1e293b',
+                borderRadius: 16,
+                padding: 16,
+                marginBottom: 16
+              }}
+            >
+              <form
+                onSubmit={handleCrearPlaylist}
+                style={{ display: 'flex', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}
+              >
+                <input
+                  value={nombreNuevaPlaylist}
+                  onChange={(e) => setNombreNuevaPlaylist(e.target.value)}
+                  placeholder="Nombre de tu nueva playlist..."
+                  style={{
+                    flex: 1,
+                    minWidth: 200,
+                    padding: '9px 13px',
+                    borderRadius: 10,
+                    background: '#070a12',
+                    border: '1px solid #1e293b',
+                    color: '#f8fafc',
+                    fontSize: 13
+                  }}
+                />
+                <button
+                  type="submit"
+                  disabled={creandoPlaylist}
+                  className="btn-primary"
+                  style={{ padding: '9px 14px', borderRadius: 10, fontSize: 12.5 }}
+                >
+                  <Plus size={15} /> {creandoPlaylist ? 'Creando...' : 'Crear playlist'}
+                </button>
+              </form>
+            </div>
+          )}
+
+          {cargando ? (
+            <div className="spinner" />
+          ) : (
+            <>
+              {listaVisible.length === 0 ? (
+                <div
+                  style={{
+                    background: '#0f1523',
+                    border: '1px solid #1e293b',
+                    borderRadius: 16,
+                    padding: '32px 20px',
+                    textAlign: 'center',
+                    color: '#94a3b8',
+                    marginBottom: 18
+                  }}
+                >
+                  {pestana === 'recientes'
+                    ? 'Aún no has reproducido canciones recientemente.'
+                    : pestana === 'favoritos'
+                    ? 'Aún no tienes canciones en favoritos.'
+                    : pestana === 'playlists'
+                    ? 'Esta playlist está vacía. Usa los tres puntitos (⋮) en cualquier canción para agregarla.'
+                    : pestana === 'offline'
+                    ? 'Aún no tienes canciones guardadas sin internet.'
+                    : 'No hay canciones en el catálogo con ese texto.'}
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {listaVisible.map((cancion) =>
+                    renderFilaCancion(
+                      cancion,
+                      listaVisible.map((item) => ({
+                        ...item,
+                        esOffline: pestana === 'offline'
+                      })),
+                      pestana === 'offline'
+                    )
                   )}
                 </div>
+              )}
 
-                {buscandoYt ? (
-                  <div className="spinner" />
-                ) : resultadosYt.length > 0 ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {resultadosYt.map((item) =>
-                      renderFilaCancion(item, resultadosYt, false)
+              {pestana === 'catalogo' && busqueda.trim() && (
+                <div style={{ marginTop: 24 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      marginBottom: 10,
+                      flexWrap: 'wrap'
+                    }}
+                  >
+                    <h3 style={{ fontSize: 14.5, fontWeight: 800, color: '#e2e8f0' }}>
+                      Más resultados (al dar Play se convierten a MP3 y se guardan para todos)
+                    </h3>
+                    {resultadosExternos.length === 0 && !buscandoExternos && (
+                      <button
+                        type="button"
+                        onClick={() => buscarExternos(busqueda)}
+                        style={{
+                          padding: '7px 12px',
+                          borderRadius: 8,
+                          background: '#131b2e',
+                          border: '1px solid #334155',
+                          color: '#38bdf8',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Buscar más
+                      </button>
                     )}
                   </div>
-                ) : null}
-              </div>
-            )}
-          </>
-        )}
+
+                  {buscandoExternos ? (
+                    <div className="spinner" />
+                  ) : resultadosExternos.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {resultadosExternos.map((item) =>
+                        renderFilaCancion(item, resultadosExternos, false)
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </>
+          )}
+        </main>
       </div>
 
-      {/* Modal para agregar canción a una playlist o crear una nueva */}
+      {/* Modal agregar a playlist indicando en cuáles ya está */}
       {cancionParaPlaylist && (
         <div
           onClick={() => setCancionParaPlaylist(null)}
@@ -1569,7 +1749,7 @@ export default function Musica() {
             onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
-              maxWidth: 420,
+              maxWidth: 440,
               background: '#0f1523',
               border: '1px solid #1e293b',
               borderRadius: 18,
@@ -1581,7 +1761,7 @@ export default function Musica() {
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
-                marginBottom: 14
+                marginBottom: 10
               }}
             >
               <h3 style={{ fontSize: 16, fontWeight: 800 }}>
@@ -1596,29 +1776,59 @@ export default function Musica() {
               </button>
             </div>
 
+            {playlistsConCancionActual.length > 0 && (
+              <p
+                style={{
+                  fontSize: 12,
+                  color: '#38bdf8',
+                  marginBottom: 12,
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  background: 'rgba(6, 182, 212, 0.1)'
+                }}
+              >
+                Ya está en:{' '}
+                <b>{playlistsConCancionActual.map((p) => p.nombre).join(', ')}</b>
+              </p>
+            )}
+
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
-              {playlists.map((pl) => (
-                <button
-                  key={pl.id}
-                  type="button"
-                  onClick={() =>
-                    handleAgregarCancionAPlaylist(pl.id, cancionParaPlaylist.id)
-                  }
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: 10,
-                    background: '#131b2e',
-                    border: '1px solid #1e293b',
-                    color: '#f8fafc',
-                    textAlign: 'left',
-                    fontSize: 13,
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  {pl.nombre}
-                </button>
-              ))}
+              {playlists.map((pl) => {
+                const yaAgregada = (playlistCancionesMap[pl.id] || []).includes(
+                  cancionParaPlaylist.id
+                )
+                return (
+                  <button
+                    key={pl.id}
+                    type="button"
+                    disabled={yaAgregada}
+                    onClick={() =>
+                      handleAgregarCancionAPlaylist(pl.id, cancionParaPlaylist.id)
+                    }
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      background: yaAgregada ? 'rgba(16, 185, 129, 0.12)' : '#131b2e',
+                      border: yaAgregada
+                        ? '1px solid rgba(16, 185, 129, 0.35)'
+                        : '1px solid #1e293b',
+                      color: yaAgregada ? '#34d399' : '#f8fafc',
+                      textAlign: 'left',
+                      fontSize: 13,
+                      fontWeight: 700,
+                      cursor: yaAgregada ? 'default' : 'pointer',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center'
+                    }}
+                  >
+                    <span>{pl.nombre}</span>
+                    <span style={{ fontSize: 11.5 }}>
+                      {yaAgregada ? '✓ Ya agregada' : 'Agregar'}
+                    </span>
+                  </button>
+                )
+              })}
             </div>
 
             <form onSubmit={handleCrearPlaylist} style={{ display: 'flex', gap: 8 }}>
