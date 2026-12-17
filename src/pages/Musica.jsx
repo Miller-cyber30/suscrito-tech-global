@@ -1603,35 +1603,35 @@ export default function Musica() {
             </div>
 
             <span
-              title={
-                servidorActivo
-                  ? 'Tu servidor local está encendido y la búsqueda en vivo está activa'
-                  : 'La búsqueda externa se activa automáticamente cuando tu laptop está encendida'
-              }
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '5px 11px',
-                borderRadius: 999,
-                fontSize: 11.5,
-                fontWeight: 700,
-                background: servidorActivo
-                  ? 'rgba(16, 185, 129, 0.14)'
-                  : 'rgba(148, 163, 184, 0.12)',
-                color: servidorActivo ? '#34d399' : '#94a3b8',
-                border: servidorActivo
-                  ? '1px solid rgba(16, 185, 129, 0.35)'
-                  : '1px solid #334155'
-              }}
-            >
-              <Laptop size={13} />
-              {verificandoServidor
-                ? 'Verificando laptop...'
-                : servidorActivo
-                ? 'Laptop encendida · Búsqueda activada'
-                : 'Laptop apagada · Catálogo activo'}
-            </span>
+  title={
+    servidorActivo
+      ? 'La búsqueda en vivo está activa'
+      : 'La búsqueda se activa cuando el servidor está en línea'
+  }
+  style={{
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 6,
+    padding: '5px 11px',
+    borderRadius: 999,
+    fontSize: 11.5,
+    fontWeight: 700,
+    background: servidorActivo
+      ? 'rgba(16, 185, 129, 0.14)'
+      : 'rgba(148, 163, 184, 0.12)',
+    color: servidorActivo ? '#34d399' : '#94a3b8',
+    border: servidorActivo
+      ? '1px solid rgba(16, 185, 129, 0.35)'
+      : '1px solid #334155'
+  }}
+>
+  <Laptop size={13} />
+  {verificandoServidor
+    ? 'Verificando búsqueda...'
+    : servidorActivo
+    ? 'Búsqueda activada'
+    : 'Búsqueda desactivada'}
+</span>
           </div>
 
           <form
