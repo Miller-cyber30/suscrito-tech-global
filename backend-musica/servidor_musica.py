@@ -141,3 +141,68 @@ def descargar_mp3(id: str = Query(..., min_length=1), background_tasks: Backgrou
     except Exception as exc:
         shutil.rmtree(temp_dir, ignore_errors=True)
         raise HTTPException(status_code=500, detail=str(exc))
+
+import urllib.request
+import urllib.parse
+import json
+
+@app.get("/api/buscar-web")
+def buscar_web(q: str = Query(..., min_length=1), limite: int = 8):
+    resultados = []
+
+    # 1) Búsqueda en SoundCloud vía yt-dlp (scsearch)
+    try:
+        ydl_opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "extract_flat": True,
+        }
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(f"scsearch{limite}:{q}", download=False)
+            for e in (info.get("entries") or []):
+                if not e:
+                    continue
+                vid = e.get("id") or e.get("url")
+                if not vid:
+                    continue
+                resultados.append({
+                    "id": f"sc_{vid}",
+                    "titulo": e.get("title") or "Sin titulo",
+                    "artista": e.get("uploader") or e.get("channel") or "SoundCloud",
+                    "portada_url": e.get("thumbnail"),
+                    "audio_url": None,
+                    "fuente": "SoundCloud",
+                })
+    except Exception:
+        pass
+
+    # 2) Búsqueda en catálogo abierto Jamendo (música con enlace directo de audio)
+    try:
+        params = urllib.parse.urlencode({
+            "client_id": "56d30c95",
+            "format": "json",
+            "limit": limite,
+            "search": q,
+            "audioformat": "mp32",
+        })
+        url_jamendo = f"https://api.jamendo.com/v3.0/tracks/?{params}"
+        req = urllib.request.Request(url_jamendo, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            for track in (data.get("results") or []):
+                audio_link = track.get("audio") or track.get("audiodownload")
+                if not audio_link:
+                    continue
+                resultados.append({
+                    "id": f"jam_{track.get('id')}",
+                    "titulo": track.get("name") or "Sin titulo",
+                    "artista": track.get("artist_name") or "Jamendo",
+                    "portada_url": track.get("image") or track.get("album_image"),
+                    "audio_url": audio_link,
+                    "fuente": "Jamendo",
+                })
+    except Exception:
+        pass
+
+    return {"resultados": resultados}
