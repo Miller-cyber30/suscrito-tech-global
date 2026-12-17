@@ -22,7 +22,9 @@ import {
   Clock,
   Plus,
   Library,
-  Disc3
+  Disc3,
+  Pencil,
+  Check
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { supabase } from '../lib/supabase'
@@ -123,6 +125,12 @@ export default function Musica() {
   const [playlists, setPlaylists] = useState([])
   const [playlistCancionesMap, setPlaylistCancionesMap] = useState({})
   const [playlistActivaId, setPlaylistActivaId] = useState(null)
+
+  // Edición de playlist
+  const [editandoPlaylistId, setEditandoPlaylistId] = useState(null)
+  const [nombreEditPlaylist, setNombreEditPlaylist] = useState('')
+  const [guardandoPlaylistEdicion, setGuardandoPlaylistEdicion] = useState(false)
+  const [eliminandoPlaylistId, setEliminandoPlaylistId] = useState(null)
 
   const [cargando, setCargando] = useState(true)
   const [pestana, setPestana] = useState('catalogo')
@@ -226,12 +234,16 @@ export default function Musica() {
                 }
               }
               setPlaylistCancionesMap(mapa)
+            } else {
+              setPlaylistActivaId(null)
+              setPlaylistCancionesMap({})
             }
           }
         } else {
           setFavoritosIds([])
           setPlaylists([])
           setPlaylistCancionesMap({})
+          setPlaylistActivaId(null)
         }
       }
     } catch (err) {
@@ -552,6 +564,82 @@ export default function Musica() {
     }
   }
 
+  function iniciarEdicionPlaylist(pl) {
+    setEditandoPlaylistId(pl.id)
+    setNombreEditPlaylist(pl.nombre || '')
+  }
+
+  async function handleGuardarNombrePlaylist(e, playlistId) {
+    e.preventDefault()
+    if (!usuario?.id || !playlistId) return
+    const limpio = nombreEditPlaylist.trim()
+    if (!limpio) {
+      toast.error('El nombre de la playlist no puede estar vacío')
+      return
+    }
+    setGuardandoPlaylistEdicion(true)
+    try {
+      const { error } = await supabase
+        .from('playlists')
+        .update({ nombre: limpio })
+        .eq('id', playlistId)
+        .eq('usuario_id', usuario.id)
+
+      if (error) throw error
+
+      setPlaylists((prev) =>
+        prev.map((p) => (p.id === playlistId ? { ...p, nombre: limpio } : p))
+      )
+      setEditandoPlaylistId(null)
+      setNombreEditPlaylist('')
+      toast.success('Nombre de playlist actualizado')
+    } catch (err) {
+      toast.error('No se pudo editar la playlist: ' + (err?.message || 'Error'))
+    } finally {
+      setGuardandoPlaylistEdicion(false)
+    }
+  }
+
+  async function handleEliminarPlaylist(pl) {
+    if (!usuario?.id || !pl?.id) return
+    const confirmar = window.confirm(
+      `¿Eliminar la playlist "${pl.nombre}"? Esta acción no borra las canciones del catálogo.`
+    )
+    if (!confirmar) return
+
+    setEliminandoPlaylistId(pl.id)
+    try {
+      await supabase.from('playlist_canciones').delete().eq('playlist_id', pl.id)
+      const { error } = await supabase
+        .from('playlists')
+        .delete()
+        .eq('id', pl.id)
+        .eq('usuario_id', usuario.id)
+
+      if (error) throw error
+
+      const restantes = playlists.filter((p) => p.id !== pl.id)
+      setPlaylists(restantes)
+      setPlaylistCancionesMap((prev) => {
+        const copia = { ...prev }
+        delete copia[pl.id]
+        return copia
+      })
+      if (editandoPlaylistId === pl.id) {
+        setEditandoPlaylistId(null)
+        setNombreEditPlaylist('')
+      }
+      if (playlistActivaId === pl.id) {
+        setPlaylistActivaId(restantes[0]?.id || null)
+      }
+      toast.success(`Playlist "${pl.nombre}" eliminada`)
+    } catch (err) {
+      toast.error('No se pudo eliminar la playlist: ' + (err?.message || 'Error'))
+    } finally {
+      setEliminandoPlaylistId(null)
+    }
+  }
+
   async function handleAgregarCancionAPlaylist(playlistId, cancionId) {
     if (!usuario?.id) {
       setMostrarModalLogin(true)
@@ -786,6 +874,11 @@ export default function Musica() {
     const ids = playlistCancionesMap[playlistActivaId] || []
     return ids.map((id) => canciones.find((c) => c.id === id)).filter(Boolean)
   }, [playlistActivaId, playlistCancionesMap, canciones])
+
+  const playlistActivaObjeto = useMemo(
+    () => playlists.find((p) => p.id === playlistActivaId) || null,
+    [playlists, playlistActivaId]
+  )
 
   const listaVisible = useMemo(() => {
     let base = canciones
@@ -1266,7 +1359,7 @@ export default function Musica() {
               <input
                 value={busqueda}
                 onChange={(e) => setBusqueda(e.target.value)}
-                placeholder="¿Qué quieres reproducir? (canción, artista o género)"
+                placeholder="Buscar por canción, cantante o género..."
                 style={{
                   width: '100%',
                   padding: '10px 34px 10px 40px',
@@ -1528,34 +1621,89 @@ export default function Musica() {
                 MIS PLAYLISTS
               </span>
               {playlists.map((pl) => (
-                <button
+                <div
                   key={pl.id}
-                  type="button"
-                  onClick={() => {
-                    setPestana('playlists')
-                    setPlaylistActivaId(pl.id)
-                  }}
                   style={{
-                    padding: '7px 10px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 4,
+                    padding: '5px 8px',
                     borderRadius: 8,
                     background:
                       pestana === 'playlists' && playlistActivaId === pl.id
                         ? 'rgba(167, 139, 250, 0.16)'
-                        : 'transparent',
-                    border: 'none',
-                    color: '#e2e8f0',
-                    fontSize: 12.5,
-                    textAlign: 'left',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    justifyContent: 'space-between'
+                        : 'transparent'
                   }}
                 >
-                  <span>{pl.nombre}</span>
-                  <span style={{ color: '#94a3b8', fontSize: 11.5 }}>
-                    {(playlistCancionesMap[pl.id] || []).length}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPestana('playlists')
+                      setPlaylistActivaId(pl.id)
+                    }}
+                    style={{
+                      flex: 1,
+                      background: 'none',
+                      border: 'none',
+                      color: '#e2e8f0',
+                      fontSize: 12.5,
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      minWidth: 0
+                    }}
+                  >
+                    <span
+                      style={{
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis'
+                      }}
+                    >
+                      {pl.nombre}
+                    </span>
+                    <span style={{ color: '#94a3b8', fontSize: 11.5, marginLeft: 6 }}>
+                      {(playlistCancionesMap[pl.id] || []).length}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPestana('playlists')
+                      iniciarEdicionPlaylist(pl)
+                    }}
+                    title="Editar nombre"
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: '#94a3b8',
+                      cursor: 'pointer',
+                      padding: 4
+                    }}
+                  >
+                    <Pencil size={12} />
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={eliminandoPlaylistId === pl.id}
+                    onClick={() => handleEliminarPlaylist(pl)}
+                    title="Eliminar playlist"
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: '#f87171',
+                      cursor: 'pointer',
+                      padding: 4
+                    }}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
               ))}
             </div>
           )}
@@ -1611,12 +1759,15 @@ export default function Musica() {
                 border: '1px solid #1e293b',
                 borderRadius: 16,
                 padding: 16,
-                marginBottom: 16
+                marginBottom: 16,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 14
               }}
             >
               <form
                 onSubmit={handleCrearPlaylist}
-                style={{ display: 'flex', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}
+                style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}
               >
                 <input
                   value={nombreNuevaPlaylist}
@@ -1642,6 +1793,177 @@ export default function Musica() {
                   <Plus size={15} /> {creandoPlaylist ? 'Creando...' : 'Crear playlist'}
                 </button>
               </form>
+
+              {playlists.length > 0 && (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {playlists.map((pl) => {
+                    const activa = playlistActivaId === pl.id
+                    return (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        onClick={() => setPlaylistActivaId(pl.id)}
+                        style={{
+                          padding: '7px 13px',
+                          borderRadius: 10,
+                          border: activa
+                            ? '1.5px solid #a78bfa'
+                            : '1px solid #1e293b',
+                          background: activa
+                            ? 'rgba(167, 139, 250, 0.16)'
+                            : '#131b2e',
+                          color: activa ? '#ddd6fe' : '#cbd5e1',
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {pl.nombre} ({(playlistCancionesMap[pl.id] || []).length})
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+
+              {playlistActivaObjeto && (
+                <div
+                  style={{
+                    paddingTop: 12,
+                    borderTop: '1px solid #1e293b',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  {editandoPlaylistId === playlistActivaObjeto.id ? (
+                    <form
+                      onSubmit={(e) =>
+                        handleGuardarNombrePlaylist(e, playlistActivaObjeto.id)
+                      }
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        flex: 1,
+                        minWidth: 220
+                      }}
+                    >
+                      <input
+                        value={nombreEditPlaylist}
+                        onChange={(e) => setNombreEditPlaylist(e.target.value)}
+                        placeholder="Nuevo nombre de playlist..."
+                        style={{
+                          flex: 1,
+                          padding: '8px 12px',
+                          borderRadius: 8,
+                          background: '#070a12',
+                          border: '1px solid #38bdf8',
+                          color: '#f8fafc',
+                          fontSize: 13
+                        }}
+                      />
+                      <button
+                        type="submit"
+                        disabled={guardandoPlaylistEdicion}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          padding: '8px 12px',
+                          borderRadius: 8,
+                          background: '#06b6d4',
+                          border: 'none',
+                          color: '#070a12',
+                          fontSize: 12,
+                          fontWeight: 800,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <Check size={14} /> Guardar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditandoPlaylistId(null)
+                          setNombreEditPlaylist('')
+                        }}
+                        style={{
+                          padding: '8px 10px',
+                          borderRadius: 8,
+                          background: '#1e293b',
+                          border: 'none',
+                          color: '#cbd5e1',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Cancelar
+                      </button>
+                    </form>
+                  ) : (
+                    <>
+                      <div>
+                        <p style={{ fontSize: 14, fontWeight: 800 }}>
+                          Playlist: {playlistActivaObjeto.nombre}
+                        </p>
+                        <p style={{ fontSize: 12, color: '#94a3b8' }}>
+                          {(playlistCancionesMap[playlistActivaObjeto.id] || []).length}{' '}
+                          canciones guardadas
+                        </p>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <button
+                          type="button"
+                          onClick={() => iniciarEdicionPlaylist(playlistActivaObjeto)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            padding: '7px 12px',
+                            borderRadius: 8,
+                            background: '#131b2e',
+                            border: '1px solid #334155',
+                            color: '#38bdf8',
+                            fontSize: 12,
+                            fontWeight: 700,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <Pencil size={13} /> Editar nombre
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={eliminandoPlaylistId === playlistActivaObjeto.id}
+                          onClick={() => handleEliminarPlaylist(playlistActivaObjeto)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            padding: '7px 12px',
+                            borderRadius: 8,
+                            background: 'rgba(239, 68, 68, 0.14)',
+                            border: '1px solid rgba(239, 68, 68, 0.35)',
+                            color: '#f87171',
+                            fontSize: 12,
+                            fontWeight: 700,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <Trash2 size={13} />
+                          {eliminandoPlaylistId === playlistActivaObjeto.id
+                            ? 'Eliminando...'
+                            : 'Eliminar playlist'}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
