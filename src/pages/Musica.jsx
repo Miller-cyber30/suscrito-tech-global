@@ -125,7 +125,7 @@ export default function Musica() {
   const [playlistActivaId, setPlaylistActivaId] = useState(null)
 
   const [cargando, setCargando] = useState(true)
-  const [pestana, setPestana] = useState('catalogo') // 'catalogo' | 'recientes' | 'favoritos' | 'playlists' | 'offline'
+  const [pestana, setPestana] = useState('catalogo')
   const [busqueda, setBusqueda] = useState('')
   const [resultadosExternos, setResultadosExternos] = useState([])
   const [buscandoExternos, setBuscandoExternos] = useState(false)
@@ -276,9 +276,9 @@ export default function Musica() {
     setBuscandoExternos(true)
     try {
       const base = API_MUSICA_URL.replace(/\/$/, '')
-      const [respYt, respWeb] = await Promise.allSettled([
-        fetch(`${base}/api/buscar?q=${encodeURIComponent(limpio)}`),
-        fetch(`${base}/api/buscar-web?q=${encodeURIComponent(limpio)}`)
+      const [respWeb, respYt] = await Promise.allSettled([
+        fetch(`${base}/api/buscar-web?q=${encodeURIComponent(limpio)}`),
+        fetch(`${base}/api/buscar?q=${encodeURIComponent(limpio)}`)
       ])
 
       const combinados = []
@@ -286,16 +286,15 @@ export default function Musica() {
       if (respWeb.status === 'fulfilled' && respWeb.value.ok) {
         const dataWeb = await respWeb.value.json()
         for (const r of dataWeb?.resultados || []) {
-          if (!r?.id) continue
+          if (!r?.id || !r?.audio_url) continue
           combinados.push({
             id: r.id,
-            esExterno: !r.audio_url,
+            esExterno: true,
             titulo: r.titulo || 'Sin título',
             artista: r.artista || r.fuente || 'Web',
             genero: r.fuente || 'General',
             portada_url: r.portada_url || null,
-            audio_url: r.audio_url || null,
-            descargar_url: null
+            audio_url: r.audio_url
           })
         }
       }
@@ -305,15 +304,14 @@ export default function Musica() {
         for (const r of dataYt?.resultados || []) {
           if (!r?.id) continue
           combinados.push({
-            id: `ext_${r.id}`,
-            extId: r.id,
+            id: `yt_${r.id}`,
             esExterno: true,
+            sinAudioDirecto: true,
             titulo: r.titulo || 'Sin título',
             artista: r.canal || r.artista || 'YouTube',
             genero: 'YouTube',
             portada_url: r.thumbnail || null,
-            audio_url: null,
-            descargar_url: `${base}/api/descargar-mp3?id=${encodeURIComponent(r.id)}`
+            audio_url: null
           })
         }
       }
@@ -348,7 +346,7 @@ export default function Musica() {
     await buscarExternos(busqueda.trim())
   }
 
-  async function cachearAudioEnSupabase(blob, cancionMeta, extension = 'mp3', mime = 'audio/mpeg') {
+  async function cachearAudioEnSupabase(blob, cancionMeta) {
     if (!usuario?.id || !blob || blob.size < 1024) return null
     const timestamp = Date.now()
     const limpio = String(cancionMeta.titulo || 'pista')
@@ -357,12 +355,12 @@ export default function Musica() {
       .replace(/[^a-zA-Z0-9_-]/g, '_')
       .slice(0, 35)
 
-    const rutaAudio = `${usuario.id}/cache_${timestamp}_${limpio}.${extension}`
-    const archivoAudio = new File([blob], `${limpio}.${extension}`, { type: mime })
+    const rutaAudio = `${usuario.id}/cache_${timestamp}_${limpio}.mp3`
+    const archivoAudio = new File([blob], `${limpio}.mp3`, { type: 'audio/mpeg' })
 
     const { error: errUp } = await supabase.storage
       .from('musica')
-      .upload(rutaAudio, archivoAudio, { upsert: false, contentType: mime })
+      .upload(rutaAudio, archivoAudio, { upsert: false, contentType: 'audio/mpeg' })
     if (errUp) return null
 
     const { data: urlData } = supabase.storage.from('musica').getPublicUrl(rutaAudio)
@@ -398,10 +396,17 @@ export default function Musica() {
       return
     }
 
+    if (!cancion.audio_url) {
+      toast(
+        'Esta pista no tiene audio directo disponible desde el servidor. Usa las del catálogo o súbela.',
+        { icon: 'ℹ️' }
+      )
+      return
+    }
+
     resetearElementosAudioAlInicio()
 
-    // Pista con audio_url directo (ej. Jamendo)
-    if (cancion.audio_url && cancion.esExterno) {
+    if (cancion.esExterno) {
       setPreparandoId(cancion.id)
       try {
         let urlReproduccion = cancion.audio_url
@@ -414,7 +419,7 @@ export default function Musica() {
               const blob = await respAudio.blob()
               if (blob && blob.size >= 1024) {
                 urlReproduccion = URL.createObjectURL(blob)
-                const guardada = await cachearAudioEnSupabase(blob, cancion, 'mp3', 'audio/mpeg')
+                const guardada = await cachearAudioEnSupabase(blob, cancion)
                 if (guardada) {
                   cancionFinal = { ...guardada, audio_url: urlReproduccion }
                   setCanciones((prev) => [guardada, ...prev])
@@ -455,73 +460,6 @@ export default function Musica() {
       return
     }
 
-    // Pista externa sin audio_url directo -> intenta convertir MP3 desde el miniservidor
-    if (cancion.esExterno && !cancion.audio_url) {
-      if (!cancion.descargar_url) {
-        toast.error('Esta pista no tiene enlace directo de audio disponible.')
-        return
-      }
-      setPreparandoId(cancion.id)
-      try {
-        const resp = await fetch(cancion.descargar_url)
-        if (!resp.ok) {
-          throw new Error('No se pudo generar el MP3 desde el servidor')
-        }
-        const blob = await resp.blob()
-        if (!blob || blob.size < 1024) {
-          throw new Error('El archivo de audio recibido está vacío')
-        }
-        const urlBlob = URL.createObjectURL(blob)
-
-        let cancionFinal = {
-          ...cancion,
-          audio_url: urlBlob,
-          esExterno: false
-        }
-
-        if (usuario?.id) {
-          const guardada = await cachearAudioEnSupabase(blob, cancion, 'mp3', 'audio/mpeg')
-          if (guardada) {
-            cancionFinal = {
-              ...guardada,
-              audio_url: urlBlob,
-              urlSupabase: guardada.audio_url
-            }
-            setCanciones((prev) => [guardada, ...prev])
-            setResultadosExternos((prev) => prev.filter((r) => r.id !== cancion.id))
-          }
-        }
-
-        const colaList = (colaPersonalizada || [cancionFinal]).map((item) =>
-          item.id === cancion.id ? cancionFinal : { ...item, esOffline: false }
-        )
-
-        const permitida = reproducirCancion(
-          { ...cancionFinal, esOffline: false, currentTime: 0 },
-          {
-            usuarioLogueado: Boolean(usuario),
-            esOffline: false,
-            nuevaCola: colaList
-          }
-        )
-
-        if (!permitida) {
-          toast(
-            'Alcanzaste el límite de 5 canciones gratis. Crea una cuenta para escuchar todo.',
-            { icon: '🔒' }
-          )
-          return
-        }
-
-        registrarReciente(cancionFinal)
-      } catch (err) {
-        toast.error('No se pudo reproducir: ' + (err?.message || 'Error al convertir MP3'))
-      } finally {
-        setPreparandoId(null)
-      }
-      return
-    }
-
     const origenCola =
       colaPersonalizada ||
       (pestana === 'offline' || esOffline
@@ -550,6 +488,10 @@ export default function Musica() {
 
   function handleAgregarACola(cancion) {
     setMenuAbiertoId(null)
+    if (!cancion.audio_url) {
+      toast('Esta pista no tiene audio directo disponible', { icon: 'ℹ️' })
+      return
+    }
     const itemCola = { ...cancion, esOffline: pestana === 'offline' }
     if (!cancionActual) {
       handleClickReproducir(itemCola, pestana === 'offline', [itemCola])
@@ -656,18 +598,15 @@ export default function Musica() {
 
   async function handleGuardarOffline(cancion) {
     setMenuAbiertoId(null)
+    if (!cancion.audio_url) {
+      toast('Esta pista no tiene audio disponible para guardar sin internet', { icon: 'ℹ️' })
+      return
+    }
     setGuardandoId(cancion.id)
     try {
       let objetivo = cancion
-      if (cancion.audio_url) {
-        const resp = await fetch(cancion.audio_url)
-        if (resp.ok) {
-          const blob = await resp.blob()
-          objetivo = { ...cancion, audio_url: URL.createObjectURL(blob) }
-        }
-      } else if (cancion.esExterno && cancion.descargar_url) {
-        const resp = await fetch(cancion.descargar_url)
-        if (!resp.ok) throw new Error('No se pudo descargar MP3')
+      const resp = await fetch(cancion.audio_url)
+      if (resp.ok) {
         const blob = await resp.blob()
         objetivo = { ...cancion, audio_url: URL.createObjectURL(blob) }
       }
@@ -1172,7 +1111,7 @@ export default function Musica() {
               </>
             )}
 
-            {!estaGuardadaOffline && (
+            {!estaGuardadaOffline && cancion.audio_url && (
               <button
                 type="button"
                 disabled={guardandoId === cancion.id}
@@ -1774,7 +1713,7 @@ export default function Musica() {
                     }}
                   >
                     <h3 style={{ fontSize: 14.5, fontWeight: 800, color: '#e2e8f0' }}>
-                      Más resultados (al dar Play se reproducen y se guardan para todos)
+                      Resultados web con audio directo
                     </h3>
                     {resultadosExternos.length === 0 && !buscandoExternos && (
                       <button
