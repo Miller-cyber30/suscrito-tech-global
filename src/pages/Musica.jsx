@@ -276,17 +276,20 @@ export default function Musica() {
     setBuscandoExternos(true)
     try {
       const base = API_MUSICA_URL.replace(/\/$/, '')
-      const [respWeb, respYt] = await Promise.allSettled([
-        fetch(`${base}/api/buscar-web?q=${encodeURIComponent(limpio)}`),
-        fetch(`${base}/api/buscar?q=${encodeURIComponent(limpio)}`)
-      ])
-
+      const respWeb = await fetch(`${base}/api/buscar-web?q=${encodeURIComponent(limpio)}`)
       const combinados = []
 
-      if (respWeb.status === 'fulfilled' && respWeb.value.ok) {
-        const dataWeb = await respWeb.value.json()
+      if (respWeb.ok) {
+        const dataWeb = await respWeb.json()
         for (const r of dataWeb?.resultados || []) {
-          if (!r?.id || !r?.audio_url) continue
+          if (!r?.id) continue
+          const urlStreamSc =
+            !r.audio_url && r.sc_url
+              ? `${base}/api/stream-sc?url=${encodeURIComponent(r.sc_url)}`
+              : null
+          const enlaceReproducible = r.audio_url || urlStreamSc
+          if (!enlaceReproducible) continue
+
           combinados.push({
             id: r.id,
             esExterno: true,
@@ -294,24 +297,7 @@ export default function Musica() {
             artista: r.artista || r.fuente || 'Web',
             genero: r.fuente || 'General',
             portada_url: r.portada_url || null,
-            audio_url: r.audio_url
-          })
-        }
-      }
-
-      if (respYt.status === 'fulfilled' && respYt.value.ok) {
-        const dataYt = await respYt.value.json()
-        for (const r of dataYt?.resultados || []) {
-          if (!r?.id) continue
-          combinados.push({
-            id: `yt_${r.id}`,
-            esExterno: true,
-            sinAudioDirecto: true,
-            titulo: r.titulo || 'Sin título',
-            artista: r.canal || r.artista || 'YouTube',
-            genero: 'YouTube',
-            portada_url: r.thumbnail || null,
-            audio_url: null
+            audio_url: enlaceReproducible
           })
         }
       }
