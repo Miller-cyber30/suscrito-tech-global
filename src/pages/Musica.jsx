@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Music,
@@ -42,6 +42,59 @@ const API_MUSICA_URL =
   import.meta.env.VITE_API_MUSICA_URL || 'https://suscritech-musica-api.onrender.com'
 const FORMATOS_AUDIO = /\.(mp3|m4a|ogg|wav|webm|aac|flac)$/i
 const STORAGE_RECIENTES = 'suscritech_musica_recientes_v1'
+const DURACION_MINIMA_SEGUNDOS = 60
+
+function formatearDuracion(segundos) {
+  const num = Number(segundos)
+  if (!Number.isFinite(num) || num <= 0) return null
+  const total = Math.floor(num)
+  const mins = Math.floor(total / 60)
+  const secs = total % 60
+  return `${mins}:${String(secs).padStart(2, '0')}`
+}
+
+function normalizarTextoClave(valor = '') {
+  return String(valor || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+function extraerCantanteYTitulo(tituloCrudo = '', canalCrudo = '') {
+  const limpioTitulo = String(tituloCrudo || '').trim()
+  const limpioCanal = String(canalCrudo || '').trim()
+  const partes = limpioTitulo.split(/\s+[-–—|]\s+/)
+  if (partes.length >= 2 && partes[0].length <= 45) {
+    return {
+      artista: partes[0].trim(),
+      titulo: partes.slice(1).join(' - ').trim() || limpioTitulo
+    }
+  }
+  return {
+    artista: limpioCanal || 'Artista independiente',
+    titulo: limpioTitulo || 'Sin título'
+  }
+}
+
+function esDuplicadoCancion(candidata, listaExistente = []) {
+  const t1 = normalizarTextoClave(candidata?.titulo)
+  const a1 = normalizarTextoClave(candidata?.artista)
+  const d1 = Number(candidata?.duracion)
+
+  return listaExistente.find((item) => {
+    const t2 = normalizarTextoClave(item?.titulo)
+    const a2 = normalizarTextoClave(item?.artista)
+    const d2 = Number(item?.duracion)
+    const mismoTituloYArtista = Boolean(t1 && t1 === t2 && a1 === a2)
+    if (!mismoTituloYArtista) return false
+    if (Number.isFinite(d1) && d1 > 0 && Number.isFinite(d2) && d2 > 0) {
+      return Math.abs(d1 - d2) <= 6
+    }
+    return true
+  })
+}
 
 function parsearNombreArchivo(nombreArchivo = '', generoPorDefecto = 'Cumbia') {
   const sinExtension = String(nombreArchivo)
@@ -120,6 +173,8 @@ export default function Musica() {
     togglePlay
   } = useMusica()
 
+  const cargandoReproduccionRef = useRef(false)
+
   const [canciones, setCanciones] = useState([])
   const [offlineLista, setOfflineLista] = useState([])
   const [recientesLista, setRecientesLista] = useState(() => leerRecientesLocal())
@@ -129,11 +184,9 @@ export default function Musica() {
   const [playlistActivaId, setPlaylistActivaId] = useState(null)
   const [modoAutoRecomendacion, setModoAutoRecomendacion] = useState(false)
 
-  // Estado de servidor / laptop encendida
   const [servidorActivo, setServidorActivo] = useState(false)
   const [verificandoServidor, setVerificandoServidor] = useState(true)
 
-  // Edición de playlist
   const [editandoPlaylistId, setEditandoPlaylistId] = useState(null)
   const [nombreEditPlaylist, setNombreEditPlaylist] = useState('')
   const [guardandoPlaylistEdicion, setGuardandoPlaylistEdicion] = useState(false)
@@ -158,8 +211,12 @@ export default function Musica() {
   const [nombreNuevaPlaylist, setNombreNuevaPlaylist] = useState('')
   const [creandoPlaylist, setCreandoPlaylist] = useState(false)
 
+  // Subida con opción de destino: catálogo general o directa a playlist
   const [modalSubir, setModalSubir] = useState(false)
   const [modoSubida, setModoSubida] = useState('carpeta')
+  const [destinoSubida, setDestinoSubida] = useState('catalogo') // 'catalogo' | 'playlist'
+  const [playlistDestinoId, setPlaylistDestinoId] = useState('')
+  const [nuevaPlaylistSubida, setNuevaPlaylistSubida] = useState('')
   const [titulo, setTitulo] = useState('')
   const [artista, setArtista] = useState('')
   const [genero, setGenero] = useState('Cumbia')
@@ -183,10 +240,8 @@ export default function Musica() {
     }
   }, [])
 
-  // Verifica si el servidor en la laptop está encendido y responde
   useEffect(() => {
     let cancelado = false
-
     async function comprobarServidorLocal() {
       if (!navigator.onLine) {
         if (!cancelado) {
@@ -265,6 +320,7 @@ export default function Musica() {
             setPlaylists(plData)
             if (plData.length > 0) {
               setPlaylistActivaId((prev) => prev || plData[0].id)
+              setPlaylistDestinoId((prev) => prev || plData[0].id)
               const idsPl = plData.map((p) => p.id)
               const { data: itemsPl } = await supabase
                 .from('playlist_canciones')
@@ -283,6 +339,7 @@ export default function Musica() {
             } else {
               setPlaylistActivaId(null)
               setPlaylistCancionesMap({})
+              setPlaylistDestinoId('')
             }
           }
         } else {
@@ -290,6 +347,7 @@ export default function Musica() {
           setPlaylists([])
           setPlaylistCancionesMap({})
           setPlaylistActivaId(null)
+          setPlaylistDestinoId('')
         }
       }
     } catch (err) {
@@ -306,6 +364,7 @@ export default function Musica() {
       titulo: cancion.titulo,
       artista: cancion.artista || 'Artista independiente',
       genero: cancion.genero || 'General',
+      duracion: cancion.duracion || null,
       portada_url: cancion.portada_url || null,
       audio_url: cancion.audio_url
     }
@@ -314,7 +373,6 @@ export default function Musica() {
     guardarRecientesLocal(nueva)
   }
 
-  // Algoritmo de recomendación tipo Spotify cuando se acaba una playlist
   function construirColaConRecomendaciones(cancionBase, idsExcluirSet) {
     const generoBase = String(cancionBase?.genero || '').trim().toLowerCase()
     const candidatos = canciones.filter((c) => c?.id && !idsExcluirSet.has(c.id))
@@ -354,11 +412,15 @@ export default function Musica() {
     }
   }, [cancionActual?.id, cola, pestana, playlistActivaId, playlistCancionesMap, canciones, recientesLista])
 
+  // Solo géneros reales (nunca YouTube ni SoundCloud)
   const generosDisponibles = useMemo(() => {
     const setGen = new Set(['Todos'])
     for (const c of canciones) {
       const g = String(c?.genero || '').trim()
-      if (g) setGen.add(g)
+      if (!g) continue
+      const low = g.toLowerCase()
+      if (low === 'youtube' || low === 'soundcloud' || low === 'web') continue
+      setGen.add(g)
     }
     return Array.from(setGen)
   }, [canciones])
@@ -394,67 +456,37 @@ export default function Musica() {
     setBuscandoExternos(true)
     try {
       const base = API_MUSICA_URL.replace(/\/$/, '')
-      const [respYt, respWeb] = await Promise.allSettled([
-        fetch(`${base}/api/buscar?q=${encodeURIComponent(limpio)}`),
-        fetch(`${base}/api/buscar-web?q=${encodeURIComponent(limpio)}`)
-      ])
-
+      const respYt = await fetch(`${base}/api/buscar?q=${encodeURIComponent(limpio)}`)
       const combinados = []
 
-      if (respWeb.status === 'fulfilled' && respWeb.value.ok) {
-        const dataWeb = await respWeb.value.json()
-        for (const r of dataWeb?.resultados || []) {
-          if (!r?.id) continue
-          const urlStreamSc =
-            !r.audio_url && r.sc_url
-              ? `${base}/api/stream-sc?url=${encodeURIComponent(r.sc_url)}`
-              : null
-          const enlaceReproducible = r.audio_url || urlStreamSc
-          if (!enlaceReproducible) continue
-
-          combinados.push({
-            id: r.id,
-            esExterno: true,
-            titulo: r.titulo || 'Sin título',
-            artista: r.artista || r.fuente || 'Web',
-            genero: r.fuente || 'General',
-            portada_url: r.portada_url || null,
-            audio_url: enlaceReproducible
-          })
-        }
-      }
-
-      if (respYt.status === 'fulfilled' && respYt.value.ok) {
-        const dataYt = await respYt.value.json()
+      if (respYt.ok) {
+        const dataYt = await respYt.json()
         for (const r of dataYt?.resultados || []) {
           if (!r?.id) continue
-          combinados.push({
+          const durSeg = Number(r.duracion)
+          if (Number.isFinite(durSeg) && durSeg < DURACION_MINIMA_SEGUNDOS) continue
+
+          const parsed = extraerCantanteYTitulo(r.titulo, r.canal)
+          const candidata = {
             id: `yt_${r.id}`,
             extId: r.id,
             esExterno: true,
-            titulo: r.titulo || 'Sin título',
-            artista: r.canal || r.artista || 'YouTube',
-            genero: 'YouTube',
+            titulo: parsed.titulo,
+            artista: parsed.artista,
+            genero: 'General',
+            duracion: Number.isFinite(durSeg) && durSeg > 0 ? durSeg : null,
             portada_url: r.thumbnail || null,
             audio_url: null,
             descargar_url: `${base}/api/descargar-mp3?id=${encodeURIComponent(r.id)}`
-          })
+          }
+
+          if (!esDuplicadoCancion(candidata, canciones)) {
+            combinados.push(candidata)
+          }
         }
       }
 
-      const existentes = new Set(
-        canciones.map(
-          (c) =>
-            `${String(c.titulo || '').toLowerCase()}|${String(c.artista || '').toLowerCase()}`
-        )
-      )
-
-      setResultadosExternos(
-        combinados.filter((item) => {
-          const clave = `${item.titulo.toLowerCase()}|${item.artista.toLowerCase()}`
-          return !existentes.has(clave)
-        })
-      )
+      setResultadosExternos(combinados)
     } catch (err) {
       toast.error('Error al buscar: ' + (err?.message || 'Revisa el servidor de tu laptop'))
     } finally {
@@ -476,6 +508,11 @@ export default function Musica() {
 
   async function cachearAudioEnSupabase(blob, cancionMeta) {
     if (!usuario?.id || !blob || blob.size < 1024) return null
+
+    // Evita duplicar si ya existe una canción igual en el catálogo
+    const yaExiste = esDuplicadoCancion(cancionMeta, canciones)
+    if (yaExiste) return yaExiste
+
     const timestamp = Date.now()
     const limpio = String(cancionMeta.titulo || 'pista')
       .normalize('NFD')
@@ -501,6 +538,7 @@ export default function Musica() {
         titulo: cancionMeta.titulo,
         artista: cancionMeta.artista || 'Artista independiente',
         genero: cancionMeta.genero || 'General',
+        duracion: cancionMeta.duracion || null,
         portada_url: cancionMeta.portada_url || null,
         audio_url: audioUrlPublica,
         subido_por: usuario.id,
@@ -524,6 +562,29 @@ export default function Musica() {
       return
     }
 
+    // Evita que se disparen múltiples descargas/reproducciones simultáneas al hacer clic varias veces
+    if (cargandoReproduccionRef.current || preparandoId) {
+      return
+    }
+
+    // Si ya existe una canción equivalente en el catálogo, reproduce esa directamente sin descargar de nuevo
+    if (cancion.esExterno) {
+      const existenteEnCatalogo = esDuplicadoCancion(cancion, canciones)
+      if (existenteEnCatalogo?.audio_url) {
+        resetearElementosAudioAlInicio()
+        const permitida = reproducirCancion(
+          { ...existenteEnCatalogo, esOffline: false, currentTime: 0 },
+          {
+            usuarioLogueado: Boolean(usuario),
+            esOffline: false,
+            nuevaCola: colaPersonalizada || [existenteEnCatalogo]
+          }
+        )
+        if (permitida) registrarReciente(existenteEnCatalogo)
+        return
+      }
+    }
+
     resetearElementosAudioAlInicio()
 
     if (cancion.esExterno && !cancion.audio_url) {
@@ -531,6 +592,7 @@ export default function Musica() {
         toast('Esta pista no tiene audio directo disponible.', { icon: 'ℹ️' })
         return
       }
+      cargandoReproduccionRef.current = true
       setPreparandoId(cancion.id)
       try {
         const resp = await fetch(cancion.descargar_url)
@@ -544,7 +606,9 @@ export default function Musica() {
           const guardada = await cachearAudioEnSupabase(blob, cancion)
           if (guardada) {
             cancionFinal = { ...guardada, audio_url: urlBlob }
-            setCanciones((prev) => [guardada, ...prev])
+            setCanciones((prev) =>
+              prev.some((c) => c.id === guardada.id) ? prev : [guardada, ...prev]
+            )
             setResultadosExternos((prev) => prev.filter((r) => r.id !== cancion.id))
           }
         }
@@ -567,59 +631,12 @@ export default function Musica() {
       } catch (err) {
         toast.error('No se pudo reproducir: ' + (err?.message || 'Error'))
       } finally {
+        cargandoReproduccionRef.current = false
         setPreparandoId(null)
       }
       return
     }
 
-    if (cancion.audio_url && cancion.esExterno) {
-      setPreparandoId(cancion.id)
-      try {
-        let urlReproduccion = cancion.audio_url
-        let cancionFinal = { ...cancion, esExterno: false }
-
-        if (usuario?.id) {
-          try {
-            const respAudio = await fetch(cancion.audio_url)
-            if (respAudio.ok) {
-              const blob = await respAudio.blob()
-              if (blob && blob.size >= 1024) {
-                urlReproduccion = URL.createObjectURL(blob)
-                const guardada = await cachearAudioEnSupabase(blob, cancion)
-                if (guardada) {
-                  cancionFinal = { ...guardada, audio_url: urlReproduccion }
-                  setCanciones((prev) => [guardada, ...prev])
-                  setResultadosExternos((prev) => prev.filter((r) => r.id !== cancion.id))
-                } else {
-                  cancionFinal = { ...cancion, audio_url: urlReproduccion, esExterno: false }
-                }
-              }
-            }
-          } catch (_) {}
-        }
-
-        const colaList = (colaPersonalizada || [cancionFinal]).map((item) =>
-          item.id === cancion.id ? cancionFinal : { ...item, esOffline: false }
-        )
-
-        const permitida = reproducirCancion(
-          { ...cancionFinal, esOffline: false, currentTime: 0 },
-          { usuarioLogueado: Boolean(usuario), esOffline: false, nuevaCola: colaList }
-        )
-        if (!permitida) {
-          toast('Alcanzaste el límite de 5 canciones gratis. Crea una cuenta para escuchar todo.', {
-            icon: '🔒'
-          })
-          return
-        }
-        registrarReciente(cancionFinal)
-      } finally {
-        setPreparandoId(null)
-      }
-      return
-    }
-
-    // Si se reproduce una playlist, adjuntamos recomendaciones automáticas al final
     let origenCola =
       colaPersonalizada ||
       (pestana === 'offline' || esOffline
@@ -717,6 +734,7 @@ export default function Musica() {
       setPlaylists((prev) => [data, ...prev])
       setPlaylistCancionesMap((prev) => ({ ...prev, [data.id]: [] }))
       setPlaylistActivaId(data.id)
+      setPlaylistDestinoId(data.id)
       setNombreNuevaPlaylist('')
 
       if (cancionParaPlaylist?.id) {
@@ -919,7 +937,31 @@ export default function Musica() {
     setArchivosCarpeta(files)
   }
 
-  async function subirUnArchivoAudio(file, meta) {
+  async function resolverPlaylistDestinoId() {
+    if (destinoSubida !== 'playlist') return null
+
+    const nombreNueva = nuevaPlaylistSubida.trim()
+    if (nombreNueva) {
+      const { data, error } = await supabase
+        .from('playlists')
+        .insert({ usuario_id: usuario.id, nombre: nombreNueva })
+        .select()
+        .single()
+      if (error) throw error
+      setPlaylists((prev) => [data, ...prev])
+      setPlaylistCancionesMap((prev) => ({ ...prev, [data.id]: [] }))
+      setPlaylistActivaId(data.id)
+      setPlaylistDestinoId(data.id)
+      setNuevaPlaylistSubida('')
+      return data.id
+    }
+
+    if (playlistDestinoId) return playlistDestinoId
+    if (playlists.length > 0) return playlists[0].id
+    return null
+  }
+
+  async function subirUnArchivoAudio(file, meta, playlistIdDestino = null) {
     const timestamp = Date.now() + Math.floor(Math.random() * 1000)
     const limpio = meta.titulo
       .normalize('NFD')
@@ -950,16 +992,32 @@ export default function Musica() {
       }
     }
 
-    const { error: errInsert } = await supabase.from('canciones').insert({
-      titulo: meta.titulo,
-      artista: meta.artista,
-      genero: meta.genero,
-      portada_url,
-      audio_url: urlAudioData.publicUrl,
-      subido_por: usuario.id,
-      activo: true
-    })
+    const { data: inserted, error: errInsert } = await supabase
+      .from('canciones')
+      .insert({
+        titulo: meta.titulo,
+        artista: meta.artista,
+        genero: meta.genero,
+        portada_url,
+        audio_url: urlAudioData.publicUrl,
+        subido_por: usuario.id,
+        activo: true
+      })
+      .select()
+      .single()
     if (errInsert) throw errInsert
+
+    if (playlistIdDestino && inserted?.id) {
+      await supabase.from('playlist_canciones').insert({
+        playlist_id: playlistIdDestino,
+        cancion_id: inserted.id
+      })
+      setPlaylistCancionesMap((prev) => {
+        const actuales = prev[playlistIdDestino] || []
+        if (actuales.includes(inserted.id)) return prev
+        return { ...prev, [playlistIdDestino]: [...actuales, inserted.id] }
+      })
+    }
   }
 
   async function handleSubirCancion(e) {
@@ -979,14 +1037,19 @@ export default function Musica() {
       setSubiendo(true)
       let exitos = 0
       try {
+        const playlistIdDestino = await resolverPlaylistDestinoId()
         for (let i = 0; i < archivosCarpeta.length; i++) {
           const f = archivosCarpeta[i]
           setProgresoSubida(`Subiendo ${i + 1} de ${archivosCarpeta.length}: ${f.name}`)
           const meta = parsearNombreArchivo(f.name, generoFinal)
-          await subirUnArchivoAudio(f, meta)
+          await subirUnArchivoAudio(f, meta, playlistIdDestino)
           exitos += 1
         }
-        toast.success(`¡${exitos} canciones subidas con género "${generoFinal}"!`)
+        toast.success(
+          playlistIdDestino
+            ? `¡${exitos} canciones subidas y agregadas a la playlist!`
+            : `¡${exitos} canciones subidas con género "${generoFinal}"!`
+        )
         setModalSubir(false)
         setArchivosCarpeta([])
         setArchivoPortada(null)
@@ -1012,12 +1075,21 @@ export default function Musica() {
     setSubiendo(true)
     try {
       setProgresoSubida('Subiendo canción...')
-      await subirUnArchivoAudio(archivoAudio, {
-        titulo: titulo.trim(),
-        artista: (artista || 'Artista independiente').trim(),
-        genero: generoFinal
-      })
-      toast.success('¡Canción subida a SuscriTech Música!')
+      const playlistIdDestino = await resolverPlaylistDestinoId()
+      await subirUnArchivoAudio(
+        archivoAudio,
+        {
+          titulo: titulo.trim(),
+          artista: (artista || 'Artista independiente').trim(),
+          genero: generoFinal
+        },
+        playlistIdDestino
+      )
+      toast.success(
+        playlistIdDestino
+          ? '¡Canción subida y agregada a la playlist!'
+          : '¡Canción subida a SuscriTech Música!'
+      )
       setModalSubir(false)
       setTitulo('')
       setArtista('')
@@ -1091,6 +1163,7 @@ export default function Musica() {
     const estaPreparando = preparandoId === cancion.id
     const estaGuardadaOffline = idsOfflineSet.has(cancion.id)
     const esFav = idsFavoritosSet.has(cancion.id)
+    const duracionTexto = formatearDuracion(cancion.duracion)
     const puedeBorrar =
       !cancion.esExterno &&
       usuario &&
@@ -1212,15 +1285,42 @@ export default function Musica() {
                 textOverflow: 'ellipsis'
               }}
             >
-              {cancion.artista || 'Artista independiente'} ·{' '}
-              <span style={{ color: '#38bdf8' }}>
-                {cancion.genero || 'General'}
+              <span style={{ color: '#e2e8f0', fontWeight: 600 }}>
+                {cancion.artista || 'Artista independiente'}
               </span>
+              {!cancion.esExterno && cancion.genero && cancion.genero !== 'General' && (
+                <>
+                  {' · '}
+                  <span style={{ color: '#38bdf8' }}>{cancion.genero}</span>
+                </>
+              )}
+              {duracionTexto && (
+                <>
+                  {' · '}
+                  <span style={{ color: '#a78bfa', fontWeight: 700 }}>{duracionTexto}</span>
+                </>
+              )}
             </p>
           </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          {duracionTexto && (
+            <span
+              style={{
+                fontSize: 11.5,
+                fontWeight: 700,
+                color: '#cbd5e1',
+                padding: '3px 8px',
+                borderRadius: 6,
+                background: '#131b2e',
+                border: '1px solid #1e293b'
+              }}
+            >
+              {duracionTexto}
+            </span>
+          )}
+
           {estaGuardadaOffline && (
             <span
               style={{
@@ -1951,7 +2051,6 @@ export default function Musica() {
             </div>
           )}
 
-          {/* Filtros rápidos por género en catálogo */}
           {pestana === 'catalogo' && generosDisponibles.length > 1 && (
             <div
               style={{
@@ -2147,11 +2246,26 @@ export default function Musica() {
                         <p style={{ fontSize: 14, fontWeight: 800 }}>
                           Playlist: {playlistActivaObjeto.nombre}
                         </p>
-                        <p style={{ fontSize: 12, color: '#94a3b8', display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <p
+                          style={{
+                            fontSize: 12,
+                            color: '#94a3b8',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 6
+                          }}
+                        >
                           {(playlistCancionesMap[playlistActivaObjeto.id] || []).length}{' '}
                           canciones · Recomendación automática activa al terminar
                           {modoAutoRecomendacion && (
-                            <span style={{ color: '#a78bfa', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                            <span
+                              style={{
+                                color: '#a78bfa',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 3
+                              }}
+                            >
                               <Sparkles size={12} /> Reproduciendo sugeridas
                             </span>
                           )}
@@ -2264,7 +2378,7 @@ export default function Musica() {
                     }}
                   >
                     <h3 style={{ fontSize: 14.5, fontWeight: 800, color: '#e2e8f0' }}>
-                      Resultados desde tu laptop (búsqueda activada)
+                      Resultados desde tu laptop (1 min o más)
                     </h3>
                     {resultadosExternos.length === 0 && !buscandoExternos && (
                       <button
@@ -2281,7 +2395,7 @@ export default function Musica() {
                           cursor: 'pointer'
                         }}
                       >
-                        Buscar en YouTube / Web
+                        Buscar en YouTube
                       </button>
                     )}
                   </div>
@@ -2638,19 +2752,107 @@ export default function Musica() {
                     marginBottom: 4
                   }}
                 >
-                  Género para{' '}
-                  {modoSubida === 'carpeta'
-                    ? 'todas las canciones de la carpeta'
-                    : 'la canción'}{' '}
-                  *
+                  ¿Dónde quieres subirlo?
                 </label>
-                <input
-                  value={genero}
-                  onChange={(e) => setGenero(e.target.value)}
-                  placeholder="Ej: Cumbia"
-                  required
-                />
+                <select
+                  value={destinoSubida}
+                  onChange={(e) => setDestinoSubida(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '9px 12px',
+                    borderRadius: 10,
+                    background: '#070a12',
+                    border: '1px solid #273549',
+                    color: '#f8fafc',
+                    fontSize: 13
+                  }}
+                >
+                  <option value="catalogo">Catálogo general (con género)</option>
+                  <option value="playlist">Directo a una playlist (y visible para todos)</option>
+                </select>
               </div>
+
+              {destinoSubida === 'playlist' ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {playlists.length > 0 && (
+                    <div>
+                      <label
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 600,
+                          display: 'block',
+                          marginBottom: 4
+                        }}
+                      >
+                        Seleccionar playlist existente
+                      </label>
+                      <select
+                        value={playlistDestinoId}
+                        onChange={(e) => setPlaylistDestinoId(e.target.value)}
+                        style={{
+                          width: '100%',
+                          padding: '9px 12px',
+                          borderRadius: 10,
+                          background: '#070a12',
+                          border: '1px solid #273549',
+                          color: '#f8fafc',
+                          fontSize: 13
+                        }}
+                      >
+                        {playlists.map((pl) => (
+                          <option key={pl.id} value={pl.id}>
+                            {pl.nombre}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div>
+                    <label
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 600,
+                        display: 'block',
+                        marginBottom: 4
+                      }}
+                    >
+                      {playlists.length > 0
+                        ? 'O escribe el nombre de una nueva playlist'
+                        : 'Nombre de la playlist *'}
+                    </label>
+                    <input
+                      value={nuevaPlaylistSubida}
+                      onChange={(e) => setNuevaPlaylistSubida(e.target.value)}
+                      placeholder="Ej: Mix Paulo Londra"
+                      required={playlists.length === 0}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 600,
+                      display: 'block',
+                      marginBottom: 4
+                    }}
+                  >
+                    Género para{' '}
+                    {modoSubida === 'carpeta'
+                      ? 'todas las canciones de la carpeta'
+                      : 'la canción'}{' '}
+                    *
+                  </label>
+                  <input
+                    value={genero}
+                    onChange={(e) => setGenero(e.target.value)}
+                    placeholder="Ej: Cumbia"
+                    required
+                  />
+                </div>
+              )}
 
               {modoSubida === 'carpeta' ? (
                 <div>
@@ -2680,7 +2882,7 @@ export default function Musica() {
                         marginTop: 6
                       }}
                     >
-                      {archivosCarpeta.length} archivos de audio detectados. Se asignará el género &ldquo;{genero}&rdquo; a todos.
+                      {archivosCarpeta.length} archivos de audio detectados.
                     </p>
                   )}
                 </div>
@@ -2719,7 +2921,7 @@ export default function Musica() {
                     <input
                       value={titulo}
                       onChange={(e) => setTitulo(e.target.value)}
-                      placeholder="Ej: Motor y Motivo"
+                      placeholder="Ej: Chica Paranormal"
                       required
                     />
                   </div>
@@ -2733,12 +2935,12 @@ export default function Musica() {
                         marginBottom: 4
                       }}
                     >
-                      Artista / Grupo
+                      Artista / Cantante
                     </label>
                     <input
                       value={artista}
                       onChange={(e) => setArtista(e.target.value)}
-                      placeholder="Ej: Grupo 5"
+                      placeholder="Ej: Paulo Londra"
                     />
                   </div>
                 </>
