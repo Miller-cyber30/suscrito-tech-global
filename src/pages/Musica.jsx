@@ -24,7 +24,9 @@ import {
   Library,
   Disc3,
   Pencil,
-  Check
+  Check,
+  Laptop,
+  Sparkles
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { supabase } from '../lib/supabase'
@@ -125,6 +127,11 @@ export default function Musica() {
   const [playlists, setPlaylists] = useState([])
   const [playlistCancionesMap, setPlaylistCancionesMap] = useState({})
   const [playlistActivaId, setPlaylistActivaId] = useState(null)
+  const [modoAutoRecomendacion, setModoAutoRecomendacion] = useState(false)
+
+  // Estado de servidor / laptop encendida
+  const [servidorActivo, setServidorActivo] = useState(false)
+  const [verificandoServidor, setVerificandoServidor] = useState(true)
 
   // Edición de playlist
   const [editandoPlaylistId, setEditandoPlaylistId] = useState(null)
@@ -135,6 +142,7 @@ export default function Musica() {
   const [cargando, setCargando] = useState(true)
   const [pestana, setPestana] = useState('catalogo')
   const [busqueda, setBusqueda] = useState('')
+  const [generoSeleccionado, setGeneroSeleccionado] = useState('Todos')
   const [resultadosExternos, setResultadosExternos] = useState([])
   const [buscandoExternos, setBuscandoExternos] = useState(false)
   const [preparandoId, setPreparandoId] = useState(null)
@@ -174,6 +182,44 @@ export default function Musica() {
       window.removeEventListener('offline', onOffline)
     }
   }, [])
+
+  // Verifica si el servidor en la laptop está encendido y responde
+  useEffect(() => {
+    let cancelado = false
+
+    async function comprobarServidorLocal() {
+      if (!navigator.onLine) {
+        if (!cancelado) {
+          setServidorActivo(false)
+          setVerificandoServidor(false)
+        }
+        return
+      }
+      try {
+        const base = API_MUSICA_URL.replace(/\/$/, '')
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), 3500)
+        const resp = await fetch(`${base}/api/estado`, { signal: controller.signal })
+        clearTimeout(timer)
+        if (!cancelado) {
+          setServidorActivo(resp.ok)
+          setVerificandoServidor(false)
+        }
+      } catch (_) {
+        if (!cancelado) {
+          setServidorActivo(false)
+          setVerificandoServidor(false)
+        }
+      }
+    }
+
+    comprobarServidorLocal()
+    const intervalo = setInterval(comprobarServidorLocal, 12000)
+    return () => {
+      cancelado = true
+      clearInterval(intervalo)
+    }
+  }, [online])
 
   useEffect(() => {
     cargarTodo()
@@ -268,31 +314,95 @@ export default function Musica() {
     guardarRecientesLocal(nueva)
   }
 
+  // Algoritmo de recomendación tipo Spotify cuando se acaba una playlist
+  function construirColaConRecomendaciones(cancionBase, idsExcluirSet) {
+    const generoBase = String(cancionBase?.genero || '').trim().toLowerCase()
+    const candidatos = canciones.filter((c) => c?.id && !idsExcluirSet.has(c.id))
+
+    const mismoGenero = candidatos.filter(
+      (c) => String(c.genero || '').trim().toLowerCase() === generoBase
+    )
+    const otrosGeneros = candidatos.filter(
+      (c) => String(c.genero || '').trim().toLowerCase() !== generoBase
+    )
+
+    return [...mismoGenero, ...otrosGeneros].map((item) => ({
+      ...item,
+      esOffline: false,
+      esRecomendacionAuto: true
+    }))
+  }
+
+  useEffect(() => {
+    if (!cancionActual?.id || pestana !== 'playlists' || !playlistActivaId) return
+    const idsEnPlaylist = new Set(playlistCancionesMap[playlistActivaId] || [])
+    if (!idsEnPlaylist.size || !Array.isArray(cola) || !cola.length) return
+
+    const idxActual = cola.findIndex((item) => item?.id === cancionActual.id)
+    const esUltimaDeCola = idxActual === cola.length - 1
+    if (!esUltimaDeCola) return
+
+    const excluidos = new Set([
+      ...idsEnPlaylist,
+      ...recientesLista.map((r) => r.id),
+      cancionActual.id
+    ])
+    const recomendadas = construirColaConRecomendaciones(cancionActual, excluidos)
+    if (recomendadas.length > 0) {
+      setCola([...cola, ...recomendadas])
+      setModoAutoRecomendacion(true)
+    }
+  }, [cancionActual?.id, cola, pestana, playlistActivaId, playlistCancionesMap, canciones, recientesLista])
+
+  const generosDisponibles = useMemo(() => {
+    const setGen = new Set(['Todos'])
+    for (const c of canciones) {
+      const g = String(c?.genero || '').trim()
+      if (g) setGen.add(g)
+    }
+    return Array.from(setGen)
+  }, [canciones])
+
   const idsOfflineSet = new Set(offlineLista.map((c) => c.id))
   const idsFavoritosSet = new Set(favoritosIds)
 
   const catalogoFiltrado = useMemo(() => {
     const q = busqueda.trim().toLowerCase()
-    if (!q) return canciones
-    return canciones.filter(
-      (c) =>
+    return canciones.filter((c) => {
+      const coincideGenero =
+        generoSeleccionado === 'Todos' ||
+        String(c.genero || '').trim().toLowerCase() === generoSeleccionado.toLowerCase()
+      if (!coincideGenero) return false
+      if (!q) return true
+      return (
         String(c.titulo || '').toLowerCase().includes(q) ||
         String(c.artista || '').toLowerCase().includes(q) ||
         String(c.genero || '').toLowerCase().includes(q)
-    )
-  }, [canciones, busqueda])
+      )
+    })
+  }, [canciones, busqueda, generoSeleccionado])
 
   async function buscarExternos(texto) {
     const limpio = String(texto || '').trim()
     if (!limpio || !navigator.onLine) return
+    if (!servidorActivo) {
+      toast('La búsqueda externa está activa cuando tu laptop está encendida.', {
+        icon: '💻'
+      })
+      return
+    }
     setBuscandoExternos(true)
     try {
       const base = API_MUSICA_URL.replace(/\/$/, '')
-      const respWeb = await fetch(`${base}/api/buscar-web?q=${encodeURIComponent(limpio)}`)
+      const [respYt, respWeb] = await Promise.allSettled([
+        fetch(`${base}/api/buscar?q=${encodeURIComponent(limpio)}`),
+        fetch(`${base}/api/buscar-web?q=${encodeURIComponent(limpio)}`)
+      ])
+
       const combinados = []
 
-      if (respWeb.ok) {
-        const dataWeb = await respWeb.json()
+      if (respWeb.status === 'fulfilled' && respWeb.value.ok) {
+        const dataWeb = await respWeb.value.json()
         for (const r of dataWeb?.resultados || []) {
           if (!r?.id) continue
           const urlStreamSc =
@@ -314,6 +424,24 @@ export default function Musica() {
         }
       }
 
+      if (respYt.status === 'fulfilled' && respYt.value.ok) {
+        const dataYt = await respYt.value.json()
+        for (const r of dataYt?.resultados || []) {
+          if (!r?.id) continue
+          combinados.push({
+            id: `yt_${r.id}`,
+            extId: r.id,
+            esExterno: true,
+            titulo: r.titulo || 'Sin título',
+            artista: r.canal || r.artista || 'YouTube',
+            genero: 'YouTube',
+            portada_url: r.thumbnail || null,
+            audio_url: null,
+            descargar_url: `${base}/api/descargar-mp3?id=${encodeURIComponent(r.id)}`
+          })
+        }
+      }
+
       const existentes = new Set(
         canciones.map(
           (c) =>
@@ -328,7 +456,7 @@ export default function Musica() {
         })
       )
     } catch (err) {
-      toast.error('Error al buscar: ' + (err?.message || 'Revisa el servidor'))
+      toast.error('Error al buscar: ' + (err?.message || 'Revisa el servidor de tu laptop'))
     } finally {
       setBuscandoExternos(false)
     }
@@ -341,7 +469,9 @@ export default function Musica() {
       return
     }
     setPestana('catalogo')
-    await buscarExternos(busqueda.trim())
+    if (servidorActivo) {
+      await buscarExternos(busqueda.trim())
+    }
   }
 
   async function cachearAudioEnSupabase(blob, cancionMeta) {
@@ -394,17 +524,55 @@ export default function Musica() {
       return
     }
 
-    if (!cancion.audio_url) {
-      toast(
-        'Esta pista no tiene audio directo disponible desde el servidor. Usa las del catálogo o súbela.',
-        { icon: 'ℹ️' }
-      )
+    resetearElementosAudioAlInicio()
+
+    if (cancion.esExterno && !cancion.audio_url) {
+      if (!cancion.descargar_url) {
+        toast('Esta pista no tiene audio directo disponible.', { icon: 'ℹ️' })
+        return
+      }
+      setPreparandoId(cancion.id)
+      try {
+        const resp = await fetch(cancion.descargar_url)
+        if (!resp.ok) throw new Error('No se pudo generar el MP3')
+        const blob = await resp.blob()
+        if (!blob || blob.size < 1024) throw new Error('Audio vacío')
+        const urlBlob = URL.createObjectURL(blob)
+
+        let cancionFinal = { ...cancion, audio_url: urlBlob, esExterno: false }
+        if (usuario?.id) {
+          const guardada = await cachearAudioEnSupabase(blob, cancion)
+          if (guardada) {
+            cancionFinal = { ...guardada, audio_url: urlBlob }
+            setCanciones((prev) => [guardada, ...prev])
+            setResultadosExternos((prev) => prev.filter((r) => r.id !== cancion.id))
+          }
+        }
+
+        const colaList = (colaPersonalizada || [cancionFinal]).map((item) =>
+          item.id === cancion.id ? cancionFinal : { ...item, esOffline: false }
+        )
+
+        const permitida = reproducirCancion(
+          { ...cancionFinal, esOffline: false, currentTime: 0 },
+          { usuarioLogueado: Boolean(usuario), esOffline: false, nuevaCola: colaList }
+        )
+        if (!permitida) {
+          toast('Alcanzaste el límite de 5 canciones gratis. Crea una cuenta para escuchar todo.', {
+            icon: '🔒'
+          })
+          return
+        }
+        registrarReciente(cancionFinal)
+      } catch (err) {
+        toast.error('No se pudo reproducir: ' + (err?.message || 'Error'))
+      } finally {
+        setPreparandoId(null)
+      }
       return
     }
 
-    resetearElementosAudioAlInicio()
-
-    if (cancion.esExterno) {
+    if (cancion.audio_url && cancion.esExterno) {
       setPreparandoId(cancion.id)
       try {
         let urlReproduccion = cancion.audio_url
@@ -436,21 +604,14 @@ export default function Musica() {
 
         const permitida = reproducirCancion(
           { ...cancionFinal, esOffline: false, currentTime: 0 },
-          {
-            usuarioLogueado: Boolean(usuario),
-            esOffline: false,
-            nuevaCola: colaList
-          }
+          { usuarioLogueado: Boolean(usuario), esOffline: false, nuevaCola: colaList }
         )
-
         if (!permitida) {
-          toast(
-            'Alcanzaste el límite de 5 canciones gratis. Crea una cuenta para escuchar todo.',
-            { icon: '🔒' }
-          )
+          toast('Alcanzaste el límite de 5 canciones gratis. Crea una cuenta para escuchar todo.', {
+            icon: '🔒'
+          })
           return
         }
-
         registrarReciente(cancionFinal)
       } finally {
         setPreparandoId(null)
@@ -458,11 +619,22 @@ export default function Musica() {
       return
     }
 
-    const origenCola =
+    // Si se reproduce una playlist, adjuntamos recomendaciones automáticas al final
+    let origenCola =
       colaPersonalizada ||
       (pestana === 'offline' || esOffline
         ? offlineLista.map((item) => ({ ...item, esOffline: true }))
         : catalogoFiltrado.map((item) => ({ ...item, esOffline: false })))
+
+    if (pestana === 'playlists' && playlistActivaId) {
+      const idsEnPlaylist = new Set(playlistCancionesMap[playlistActivaId] || [])
+      const excluidos = new Set([...idsEnPlaylist, ...recientesLista.map((r) => r.id)])
+      const recomendadas = construirColaConRecomendaciones(cancion, excluidos)
+      origenCola = [...origenCola, ...recomendadas]
+      setModoAutoRecomendacion(false)
+    } else {
+      setModoAutoRecomendacion(false)
+    }
 
     const permitida = reproducirCancion(
       { ...cancion, esOffline, currentTime: 0 },
@@ -486,10 +658,6 @@ export default function Musica() {
 
   function handleAgregarACola(cancion) {
     setMenuAbiertoId(null)
-    if (!cancion.audio_url) {
-      toast('Esta pista no tiene audio directo disponible', { icon: 'ℹ️' })
-      return
-    }
     const itemCola = { ...cancion, esOffline: pestana === 'offline' }
     if (!cancionActual) {
       handleClickReproducir(itemCola, pestana === 'offline', [itemCola])
@@ -1190,7 +1358,7 @@ export default function Musica() {
               </>
             )}
 
-            {!estaGuardadaOffline && cancion.audio_url && (
+            {!estaGuardadaOffline && (
               <button
                 type="button"
                 disabled={guardandoId === cancion.id}
@@ -1296,11 +1464,11 @@ export default function Musica() {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 14,
+            gap: 12,
             flexWrap: 'wrap'
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <Link
               to="/"
               style={{
@@ -1333,13 +1501,44 @@ export default function Musica() {
                 SuscriTech Música
               </span>
             </div>
+
+            <span
+              title={
+                servidorActivo
+                  ? 'Tu servidor local está encendido y la búsqueda en vivo está activa'
+                  : 'La búsqueda externa se activa automáticamente cuando tu laptop está encendida'
+              }
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '5px 11px',
+                borderRadius: 999,
+                fontSize: 11.5,
+                fontWeight: 700,
+                background: servidorActivo
+                  ? 'rgba(16, 185, 129, 0.14)'
+                  : 'rgba(148, 163, 184, 0.12)',
+                color: servidorActivo ? '#34d399' : '#94a3b8',
+                border: servidorActivo
+                  ? '1px solid rgba(16, 185, 129, 0.35)'
+                  : '1px solid #334155'
+              }}
+            >
+              <Laptop size={13} />
+              {verificandoServidor
+                ? 'Verificando laptop...'
+                : servidorActivo
+                ? 'Laptop encendida · Búsqueda activada'
+                : 'Laptop apagada · Catálogo activo'}
+            </span>
           </div>
 
           <form
             onSubmit={handleSubmitBuscador}
             style={{
-              flex: '1 1 320px',
-              maxWidth: 540,
+              flex: '1 1 300px',
+              maxWidth: 500,
               display: 'flex',
               alignItems: 'center',
               gap: 8
@@ -1752,6 +1951,45 @@ export default function Musica() {
             </div>
           )}
 
+          {/* Filtros rápidos por género en catálogo */}
+          {pestana === 'catalogo' && generosDisponibles.length > 1 && (
+            <div
+              style={{
+                display: 'flex',
+                gap: 7,
+                marginBottom: 14,
+                overflowX: 'auto',
+                paddingBottom: 4
+              }}
+            >
+              {generosDisponibles.map((gen) => {
+                const activo = generoSeleccionado === gen
+                return (
+                  <button
+                    key={gen}
+                    type="button"
+                    onClick={() => setGeneroSeleccionado(gen)}
+                    style={{
+                      padding: '6px 13px',
+                      borderRadius: 999,
+                      border: activo
+                        ? '1.5px solid #06b6d4'
+                        : '1px solid #1e293b',
+                      background: activo ? 'rgba(6, 182, 212, 0.16)' : '#0f1523',
+                      color: activo ? '#38bdf8' : '#cbd5e1',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    {gen}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
           {pestana === 'playlists' && (
             <div
               style={{
@@ -1909,9 +2147,14 @@ export default function Musica() {
                         <p style={{ fontSize: 14, fontWeight: 800 }}>
                           Playlist: {playlistActivaObjeto.nombre}
                         </p>
-                        <p style={{ fontSize: 12, color: '#94a3b8' }}>
+                        <p style={{ fontSize: 12, color: '#94a3b8', display: 'flex', alignItems: 'center', gap: 6 }}>
                           {(playlistCancionesMap[playlistActivaObjeto.id] || []).length}{' '}
-                          canciones guardadas
+                          canciones · Recomendación automática activa al terminar
+                          {modoAutoRecomendacion && (
+                            <span style={{ color: '#a78bfa', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                              <Sparkles size={12} /> Reproduciendo sugeridas
+                            </span>
+                          )}
                         </p>
                       </div>
 
@@ -1991,7 +2234,7 @@ export default function Musica() {
                     ? 'Esta playlist está vacía. Usa los tres puntitos (⋮) en cualquier canción para agregarla.'
                     : pestana === 'offline'
                     ? 'Aún no tienes canciones guardadas sin internet.'
-                    : 'No hay canciones en el catálogo con ese texto.'}
+                    : 'No hay canciones en el catálogo con ese filtro.'}
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -2008,7 +2251,7 @@ export default function Musica() {
                 </div>
               )}
 
-              {pestana === 'catalogo' && busqueda.trim() && (
+              {pestana === 'catalogo' && busqueda.trim() && servidorActivo && (
                 <div style={{ marginTop: 24 }}>
                   <div
                     style={{
@@ -2021,7 +2264,7 @@ export default function Musica() {
                     }}
                   >
                     <h3 style={{ fontSize: 14.5, fontWeight: 800, color: '#e2e8f0' }}>
-                      Resultados web con audio directo
+                      Resultados desde tu laptop (búsqueda activada)
                     </h3>
                     {resultadosExternos.length === 0 && !buscandoExternos && (
                       <button
@@ -2038,7 +2281,7 @@ export default function Musica() {
                           cursor: 'pointer'
                         }}
                       >
-                        Buscar más
+                        Buscar en YouTube / Web
                       </button>
                     )}
                   </div>
