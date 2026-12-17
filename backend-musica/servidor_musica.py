@@ -51,9 +51,10 @@ def buscar_musica(q: str = Query(..., min_length=1), limite: int = 10):
 def stream_audio(id: str = Query(..., min_length=1)):
     url_video = f"https://www.youtube.com/watch?v={id}"
     ydl_opts = {
-        "format": "bestaudio/best",
+        "format": "bestaudio[ext=m4a]/bestaudio/best",
         "quiet": True,
         "no_warnings": True,
+        "noplaylist": True,
     }
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -63,8 +64,12 @@ def stream_audio(id: str = Query(..., min_length=1)):
                 raise HTTPException(status_code=404, detail="No se encontro flujo de audio")
 
         import urllib.request
-        req = urllib.request.Request(audio_url, headers={"User-Agent": "Mozilla/5.0"})
-        remote = urllib.request.urlopen(req, timeout=20)
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            "Referer": "https://www.youtube.com/",
+        }
+        req = urllib.request.Request(audio_url, headers=headers)
+        remote = urllib.request.urlopen(req, timeout=25)
 
         def iter_chunks():
             try:
@@ -76,8 +81,11 @@ def stream_audio(id: str = Query(..., min_length=1)):
             finally:
                 remote.close()
 
-        content_type = remote.headers.get("Content-Type", "audio/mpeg")
-        return StreamingResponse(iter_chunks(), media_type=content_type)
+        return StreamingResponse(
+            iter_chunks(),
+            media_type="audio/mp4",
+            headers={"Accept-Ranges": "none", "Cache-Control": "no-cache"},
+        )
     except HTTPException:
         raise
     except Exception as exc:
